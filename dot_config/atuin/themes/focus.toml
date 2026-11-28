@@ -1,0 +1,10 @@
+# Make the focused row in interactive search easy to spot.
+# The selected command is drawn with the AlertError color (bold); other rows use Base.
+# Note: AlertError is also used for failed-command exit codes.
+[theme]
+name = "focus"
+parent = "default"
+
+[colors]
+AlertError = "#ffd700"
+Base = "#8a8a8a"

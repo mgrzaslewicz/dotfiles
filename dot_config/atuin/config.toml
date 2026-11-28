@@ -1,0 +1,10 @@
+## Atuin config. Full reference of options and defaults:
+## https://github.com/atuinsh/atuin/blob/main/crates/atuin-client/config.toml
+
+## Start search in vim normal mode: the selected row is then drawn reversed
+## (whole-row highlight). j/k to move, i to type a query.
+keymap_mode = "vim-normal"
+
+[theme]
+## Custom theme in ~/.config/atuin/themes/focus.toml
+name = "focus"
