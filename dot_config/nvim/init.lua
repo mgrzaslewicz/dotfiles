@@ -642,6 +642,10 @@ do
       -- To jump back, press <C-t>.
       vim.keymap.set('n', 'grd', require('custom.implementations').goto_definition, { buffer = buf, desc = '[G]oto [D]efinition' })
 
+      -- Go to Declaration or Usages (IntelliJ Ctrl+B): on a usage its declaration, on the declaration its usages
+      -- (see lua/custom/declaration_or_usages.lua).
+      vim.keymap.set('n', '<F3>', require('custom.declaration_or_usages').go, { buffer = buf, desc = 'Go to declaration or usages' })
+
       -- Go to super (IntelliJ Ctrl+U): in a method, the method it overrides; elsewhere in a class, its supertypes.
       vim.keymap.set('n', 'grs', require('custom.implementations').goto_super, { buffer = buf, desc = '[G]oto [S]uper' })
 
