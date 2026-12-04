@@ -5,7 +5,7 @@ CLAUDE_TOOLBOX_VOLUME_MISE="claude-toolbox-mise"
 # Per-container memory cap. The podman machine VM (macOS) is what really bounds
 # this: a container cannot get more RAM than the VM has. The VM defaults to 2 GiB,
 # so claude-toolbox checks it before starting (see _claude_toolbox_check_vm_memory).
-CLAUDE_TOOLBOX_MEMORY_MIB=4096
+CLAUDE_TOOLBOX_MEMORY_MIB=6144
 
 _claude_toolbox_check_vm_memory() {
   local vm_bytes need_bytes
