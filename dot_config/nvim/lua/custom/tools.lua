@@ -10,13 +10,13 @@ M.mason = {
   -- Java debugger, loaded into jdtls as a bundle by lua/custom/plugins/jdtls.lua.
   { 'java-debug-adapter', version = '0.59.0' },
   -- Kotlin, JetBrains' official server, from our registry override (lua/custom/mason-registry).
-  { 'kotlin-lsp', version = 'kotlin-lsp/v271.2085.0' },
+  { 'kotlin-lsp', version = 'kotlin-lsp/v271.3588.0' },
   -- Kotlin debugger, configured in lua/custom/plugins/debug.lua.
   { 'kotlin-debug-adapter', version = '0.4.4' },
   -- Python, started by enabling `pyright` in `servers` (init.lua).
   { 'pyright', version = '1.1.414' },
   -- Rust, started by enabling `rust_analyzer` in `servers` (init.lua).
-  { 'rust-analyzer', version = '2026-11-16' },
+  { 'rust-analyzer', version = '2026-11-30' },
   -- Rust/C/C++ debugger (LLDB based), used by the Rust launch config in lua/custom/plugins/debug.lua.
   { 'codelldb', version = 'v1.12.3' },
   { 'lua-language-server', version = '3.19.2' },

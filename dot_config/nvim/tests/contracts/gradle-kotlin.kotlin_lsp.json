@@ -27,11 +27,11 @@
           },
           "targetRange": {
             "end": {
-              "character": 18,
-              "line": 2
+              "character": 1,
+              "line": 4
             },
             "start": {
-              "character": 10,
+              "character": 0,
               "line": 2
             }
           },
@@ -74,11 +74,11 @@
           },
           "targetRange": {
             "end": {
-              "character": 20,
+              "character": 46,
               "line": 16
             },
             "start": {
-              "character": 11,
+              "character": 4,
               "line": 16
             }
           },
@@ -92,7 +92,7 @@
               "line": 16
             }
           },
-          "targetUri": "jrt://${home}/.local/share/mise/installs/java/temurin-25.0.5+8.0.LTS!/java.base/java/util/ArrayList.class"
+          "targetUri": "jrt:///opt/mise/installs/java/temurin-25.0.5+8.0.LTS!/java.base/java/util/ArrayList.class"
         }
       ]
     },
@@ -121,11 +121,11 @@
           },
           "targetRange": {
             "end": {
-              "character": 25,
-              "line": 1487
+              "character": 1,
+              "line": 1510
             },
             "start": {
-              "character": 19,
+              "character": 0,
               "line": 1487
             }
           },
@@ -168,11 +168,11 @@
           },
           "targetRange": {
             "end": {
-              "character": 13,
-              "line": 2
+              "character": 1,
+              "line": 4
             },
             "start": {
-              "character": 6,
+              "character": 0,
               "line": 2
             }
           },
@@ -215,11 +215,11 @@
           },
           "targetRange": {
             "end": {
-              "character": 13,
+              "character": 56,
               "line": 3
             },
             "start": {
-              "character": 8,
+              "character": 4,
               "line": 3
             }
           },
@@ -262,7 +262,7 @@
           },
           "targetRange": {
             "end": {
-              "character": 17,
+              "character": 25,
               "line": 4
             },
             "start": {
@@ -366,6 +366,31 @@
             "start": {
               "character": 4,
               "line": 10
+            }
+          }
+        },
+        {
+          "deprecated": false,
+          "kind": 7,
+          "name": "probe",
+          "range": {
+            "end": {
+              "character": 41,
+              "line": 11
+            },
+            "start": {
+              "character": 0,
+              "line": 11
+            }
+          },
+          "selectionRange": {
+            "end": {
+              "character": 9,
+              "line": 11
+            },
+            "start": {
+              "character": 4,
+              "line": 11
             }
           }
         }
@@ -797,5 +822,5 @@
     }
   ],
   "server": "kotlin_lsp",
-  "server_version": "kotlin-lsp/v271.2085.0"
+  "server_version": "kotlin-lsp/v271.3588.0"
 }
