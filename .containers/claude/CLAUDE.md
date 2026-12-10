@@ -1,3 +1,7 @@
+# Communication style
+
+Be extremely concise. Sacrifice grammar for the sake of concision
+
 # Container Environment
 
 Running in containerized environment.
