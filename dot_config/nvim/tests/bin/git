@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# git that retries a failed connection, put first on PATH by tests/run.sh and nvim-packages update. Vim.pack clones
+# all plugins in parallel and never retries: on a network that drops some of a burst of connections (seen in the
+# container), a failed install is silently dropped from nvim-pack-lock.json and leaves a half-cloned directory.
+# Only connection failures are retried (GIT_RETRIES attempts, GIT_RETRY_DELAY seconds apart); stdout passes through,
+# stderr is the last attempt's. A failed `git clone` removes the directory it created, so a retry starts clean.
+set -uo pipefail
+
+self=$(cd "$(dirname "$0")" && pwd -P)
+real=
+IFS=: read -ra dirs <<<"$PATH"
+for dir in "${dirs[@]}"; do
+  [ "$(cd "$dir" 2>/dev/null && pwd -P)" = "$self" ] && continue
+  if [ -x "$dir/git" ]; then
+    real=$dir/git
+    break
+  fi
+done
+[ -n "$real" ] || {
+  echo 'tests/bin/git: no git on PATH' >&2
+  exit 127
+}
+
+attempts=${GIT_RETRIES:-4}
+stderr=$(mktemp)
+trap 'rm -f "$stderr"' EXIT
+for ((i = 1; ; i++)); do
+  "$real" "$@" 2>"$stderr"
+  code=$?
+  if [ "$code" -eq 0 ] || [ "$i" -ge "$attempts" ] ||
+    ! grep -qiE "failed to connect|could not connect|could not resolve host|connection (timed out|reset|refused)|early EOF|RPC failed|unexpected disconnect" "$stderr"; then
+    break
+  fi
+  sleep "${GIT_RETRY_DELAY:-2}"
+done
+cat "$stderr" >&2
+exit "$code"

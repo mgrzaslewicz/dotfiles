@@ -39,6 +39,8 @@ state=$(cd "$short" && pwd -P)
 mkdir -p "$state/config"
 ln -sfn "$root" "$state/config/nvim"
 export XDG_CONFIG_HOME=$state/config XDG_DATA_HOME=$state/data XDG_STATE_HOME=$state/state XDG_CACHE_HOME=$state/cache
+# Plugin installs clone in parallel and vim.pack never retries: tests/bin/git retries failed connections.
+export PATH=$root/tests/bin:$PATH
 # Inside a git hook, GIT_INDEX_FILE & co. point at this repo; plugin clones must not inherit them.
 unset $(git rev-parse --local-env-vars)
 

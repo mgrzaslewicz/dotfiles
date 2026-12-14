@@ -78,4 +78,46 @@ T['report writes one line per change, short revisions, major flagged'] = functio
   )
 end
 
+T['dropped_plugins lists plugins missing from the new lockfile, sorted'] = function()
+  local old = { b = { rev = '1' }, a = { rev = '2' }, c = { rev = '3' } }
+  local new = { c = { rev = '4' }, d = { rev = '5' } }
+  eq(packages.dropped_plugins(old, new), { 'a', 'b' })
+  eq(packages.dropped_plugins(old, vim.tbl_extend('force', old, new)), {})
+end
+
+-- tests/bin/git: a fake "real" git later on PATH fails to connect a number of times (counted in a file), then succeeds.
+local function run_git_wrapper(failures, stderr)
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir .. '/real', 'p')
+  local count = dir .. '/count'
+  local fake = dir .. '/real/git'
+  vim.fn.writefile({
+    '#!/usr/bin/env bash',
+    ('n=$(cat %q 2>/dev/null || echo 0); echo $((n + 1)) > %q'):format(count, count),
+    ('if [ "$n" -lt %d ]; then echo %q >&2; exit 128; fi'):format(failures, stderr),
+    'echo "out $*"',
+  }, fake)
+  vim.fn.setfperm(fake, 'rwxr-xr-x')
+  local wrapper = vim.fn.fnamemodify('tests/bin', ':p'):gsub('/$', '')
+  local result = vim
+    .system({ 'git', 'clone', 'x' }, { env = { PATH = wrapper .. ':' .. dir .. '/real:' .. vim.env.PATH, GIT_RETRY_DELAY = '0' }, text = true })
+    :wait()
+  return result, tonumber(vim.fn.readfile(count)[1])
+end
+
+T['git wrapper retries a failed connection, passes stdout through'] = function()
+  local result, calls = run_git_wrapper(2, "fatal: unable to access 'https://github.com/a/b/': Failed to connect to github.com port 443")
+  eq({ result.code, result.stdout, calls }, { 0, 'out clone x\n', 3 })
+end
+
+T['git wrapper does not retry other failures'] = function()
+  local result, calls = run_git_wrapper(5, 'fatal: not a git repository')
+  eq({ result.code, result.stderr, calls }, { 128, 'fatal: not a git repository\n', 1 })
+end
+
+T['git wrapper gives up after its attempts'] = function()
+  local result, calls = run_git_wrapper(99, 'fatal: Could not resolve host: github.com')
+  eq({ result.code, calls }, { 128, 4 })
+end
+
 return T

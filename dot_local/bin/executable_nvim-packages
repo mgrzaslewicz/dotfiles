@@ -43,7 +43,9 @@ state=${XDG_STATE_HOME:-$HOME/.local/state}/nvim-packages
 mkdir -p "$state/config"
 ln -sfn "$repo/$config" "$state/config/nvim"
 report=$state/report.txt
-XDG_CONFIG_HOME=$state/config XDG_DATA_HOME=$state/data XDG_STATE_HOME=$state/state XDG_CACHE_HOME=$state/cache \
+# tests/bin/git retries failed connections: vim.pack clones in parallel, never retries, and drops a failed plugin.
+PATH=$repo/$config/tests/bin:$PATH \
+  XDG_CONFIG_HOME=$state/config XDG_DATA_HOME=$state/data XDG_STATE_HOME=$state/state XDG_CACHE_HOME=$state/cache \
   NVIM_TEST=1 nvim --headless -c "lua require('custom.packages').update_main('$report')"
 
 if [ -z "$(git status --porcelain -- "$lock" "$tools")" ]; then

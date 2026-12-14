@@ -70,6 +70,19 @@ function M.plugin_changes(old, new)
   return changes
 end
 
+--- Plugins in the old lockfile that the new one lost, sorted. Vim.pack drops a plugin whose install failed.
+---@param old table<string, table>
+---@param new table<string, table>
+---@return string[]
+function M.dropped_plugins(old, new)
+  local dropped = {}
+  for name in pairs(old) do
+    if not new[name] then table.insert(dropped, name) end
+  end
+  table.sort(dropped)
+  return dropped
+end
+
 local function short(rev) return rev and rev:sub(1, 8) or 'new' end
 
 --- Commit body: one line per changed plugin and Mason pin.
@@ -194,8 +207,14 @@ function M.update(report_path)
   end
   write_file(tools_path, text)
 
+  local plugins_after = read_plugins(lock_path)
+  local dropped = M.dropped_plugins(plugins_before, plugins_after)
+  if #dropped > 0 then
+    error(('plugins dropped from the lockfile (failed install?): %s; `git checkout -- nvim-pack-lock.json` and retry'):format(table.concat(dropped, ', ')))
+  end
+
   local pins = M.pin_changes(old_pins, new_pins)
-  local plugins = M.plugin_changes(plugins_before, read_plugins(lock_path))
+  local plugins = M.plugin_changes(plugins_before, plugins_after)
   write_file(report_path, M.report(pins, plugins) .. '\n')
 end
 
