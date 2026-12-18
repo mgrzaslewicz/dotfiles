@@ -122,24 +122,24 @@
           "targetRange": {
             "end": {
               "character": 1,
-              "line": 1510
+              "line": 56
             },
             "start": {
               "character": 0,
-              "line": 1487
+              "line": 11
             }
           },
           "targetSelectionRange": {
             "end": {
-              "character": 25,
-              "line": 1487
+              "character": 26,
+              "line": 15
             },
             "start": {
-              "character": 19,
-              "line": 1487
+              "character": 20,
+              "line": 15
             }
           },
-          "targetUri": "jar://${state}/gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.21/c343e135bd1e7dd94b7ed76b4159068d888d09db/kotlin-stdlib-2.4.21.jar!/kotlin/kotlin.kotlin_builtins"
+          "targetUri": "jar://${state}/gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.21/31672572c7a0ed30a6050ad8a607887719890381/kotlin-stdlib-2.4.21-sources.jar!/jvmMain/kotlin/String.kt"
         }
       ]
     },
@@ -366,31 +366,6 @@
             "start": {
               "character": 4,
               "line": 10
-            }
-          }
-        },
-        {
-          "deprecated": false,
-          "kind": 7,
-          "name": "probe",
-          "range": {
-            "end": {
-              "character": 41,
-              "line": 11
-            },
-            "start": {
-              "character": 0,
-              "line": 11
-            }
-          },
-          "selectionRange": {
-            "end": {
-              "character": 9,
-              "line": 11
-            },
-            "start": {
-              "character": 4,
-              "line": 11
             }
           }
         }
@@ -641,10 +616,245 @@
       "method": "textDocument/documentSymbol",
       "params": {
         "textDocument": {
-          "uri": "jar://${state}/gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.21/c343e135bd1e7dd94b7ed76b4159068d888d09db/kotlin-stdlib-2.4.21.jar!/kotlin/kotlin.kotlin_builtins"
+          "uri": "jar://${state}/gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.21/31672572c7a0ed30a6050ad8a607887719890381/kotlin-stdlib-2.4.21-sources.jar!/jvmMain/kotlin/String.kt"
         }
       },
-      "result": []
+      "result": [
+        {
+          "children": [
+            {
+              "deprecated": false,
+              "kind": 19,
+              "name": "Companion",
+              "range": {
+                "end": {
+                  "character": 37,
+                  "line": 16
+                },
+                "start": {
+                  "character": 4,
+                  "line": 16
+                }
+              },
+              "selectionRange": {
+                "end": {
+                  "character": 37,
+                  "line": 16
+                },
+                "start": {
+                  "character": 4,
+                  "line": 16
+                }
+              }
+            },
+            {
+              "deprecated": false,
+              "detail": "(Any?): String",
+              "kind": 6,
+              "name": "plus",
+              "range": {
+                "end": {
+                  "character": 56,
+                  "line": 24
+                },
+                "start": {
+                  "character": 4,
+                  "line": 18
+                }
+              },
+              "selectionRange": {
+                "end": {
+                  "character": 35,
+                  "line": 24
+                },
+                "start": {
+                  "character": 31,
+                  "line": 24
+                }
+              }
+            },
+            {
+              "deprecated": false,
+              "detail": ": Int",
+              "kind": 7,
+              "name": "length",
+              "range": {
+                "end": {
+                  "character": 42,
+                  "line": 27
+                },
+                "start": {
+                  "character": 4,
+                  "line": 26
+                }
+              },
+              "selectionRange": {
+                "end": {
+                  "character": 37,
+                  "line": 27
+                },
+                "start": {
+                  "character": 31,
+                  "line": 27
+                }
+              }
+            },
+            {
+              "deprecated": false,
+              "detail": "(Int): Char",
+              "kind": 6,
+              "name": "get",
+              "range": {
+                "end": {
+                  "character": 52,
+                  "line": 35
+                },
+                "start": {
+                  "character": 4,
+                  "line": 29
+                }
+              },
+              "selectionRange": {
+                "end": {
+                  "character": 34,
+                  "line": 35
+                },
+                "start": {
+                  "character": 31,
+                  "line": 35
+                }
+              }
+            },
+            {
+              "deprecated": false,
+              "detail": "(Int, Int): CharSequence",
+              "kind": 6,
+              "name": "subSequence",
+              "range": {
+                "end": {
+                  "character": 88,
+                  "line": 37
+                },
+                "start": {
+                  "character": 4,
+                  "line": 37
+                }
+              },
+              "selectionRange": {
+                "end": {
+                  "character": 42,
+                  "line": 37
+                },
+                "start": {
+                  "character": 31,
+                  "line": 37
+                }
+              }
+            },
+            {
+              "deprecated": false,
+              "detail": "(String): Int",
+              "kind": 6,
+              "name": "compareTo",
+              "range": {
+                "end": {
+                  "character": 60,
+                  "line": 40
+                },
+                "start": {
+                  "character": 4,
+                  "line": 39
+                }
+              },
+              "selectionRange": {
+                "end": {
+                  "character": 40,
+                  "line": 40
+                },
+                "start": {
+                  "character": 31,
+                  "line": 40
+                }
+              }
+            },
+            {
+              "deprecated": false,
+              "detail": "(Any?): Boolean",
+              "kind": 6,
+              "name": "equals",
+              "range": {
+                "end": {
+                  "character": 59,
+                  "line": 52
+                },
+                "start": {
+                  "character": 4,
+                  "line": 42
+                }
+              },
+              "selectionRange": {
+                "end": {
+                  "character": 37,
+                  "line": 52
+                },
+                "start": {
+                  "character": 31,
+                  "line": 52
+                }
+              }
+            },
+            {
+              "deprecated": false,
+              "detail": "(): String",
+              "kind": 6,
+              "name": "toString",
+              "range": {
+                "end": {
+                  "character": 49,
+                  "line": 55
+                },
+                "start": {
+                  "character": 4,
+                  "line": 54
+                }
+              },
+              "selectionRange": {
+                "end": {
+                  "character": 39,
+                  "line": 55
+                },
+                "start": {
+                  "character": 31,
+                  "line": 55
+                }
+              }
+            }
+          ],
+          "deprecated": false,
+          "kind": 5,
+          "name": "String",
+          "range": {
+            "end": {
+              "character": 1,
+              "line": 56
+            },
+            "start": {
+              "character": 0,
+              "line": 11
+            }
+          },
+          "selectionRange": {
+            "end": {
+              "character": 26,
+              "line": 15
+            },
+            "start": {
+              "character": 20,
+              "line": 15
+            }
+          }
+        }
+      ]
     },
     {
       "method": "textDocument/implementation",
@@ -727,15 +937,15 @@
         {
           "range": {
             "end": {
-              "character": 25,
-              "line": 1487
+              "character": 26,
+              "line": 15
             },
             "start": {
-              "character": 19,
-              "line": 1487
+              "character": 20,
+              "line": 15
             }
           },
-          "uri": "jar://${state}/gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.21/c343e135bd1e7dd94b7ed76b4159068d888d09db/kotlin-stdlib-2.4.21.jar!/kotlin/kotlin.kotlin_builtins"
+          "uri": "jar://${state}/gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.21/31672572c7a0ed30a6050ad8a607887719890381/kotlin-stdlib-2.4.21-sources.jar!/jvmMain/kotlin/String.kt"
         }
       ]
     },
@@ -781,15 +991,15 @@
         {
           "range": {
             "end": {
-              "character": 25,
-              "line": 1487
+              "character": 26,
+              "line": 15
             },
             "start": {
-              "character": 19,
-              "line": 1487
+              "character": 20,
+              "line": 15
             }
           },
-          "uri": "jar://${state}/gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.21/c343e135bd1e7dd94b7ed76b4159068d888d09db/kotlin-stdlib-2.4.21.jar!/kotlin/kotlin.kotlin_builtins"
+          "uri": "jar://${state}/gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.21/31672572c7a0ed30a6050ad8a607887719890381/kotlin-stdlib-2.4.21-sources.jar!/jvmMain/kotlin/String.kt"
         }
       ]
     },
@@ -808,15 +1018,15 @@
         {
           "range": {
             "end": {
-              "character": 25,
-              "line": 1487
+              "character": 26,
+              "line": 15
             },
             "start": {
-              "character": 19,
-              "line": 1487
+              "character": 20,
+              "line": 15
             }
           },
-          "uri": "jar://${state}/gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.21/c343e135bd1e7dd94b7ed76b4159068d888d09db/kotlin-stdlib-2.4.21.jar!/kotlin/kotlin.kotlin_builtins"
+          "uri": "jar://${state}/gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.21/31672572c7a0ed30a6050ad8a607887719890381/kotlin-stdlib-2.4.21-sources.jar!/jvmMain/kotlin/String.kt"
         }
       ]
     }

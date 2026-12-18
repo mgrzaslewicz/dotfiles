@@ -16,12 +16,12 @@ M.mason = {
   -- Python, started by enabling `pyright` in `servers` (init.lua).
   { 'pyright', version = '1.1.414' },
   -- Rust, started by enabling `rust_analyzer` in `servers` (init.lua).
-  { 'rust-analyzer', version = '2026-12-07' },
+  { 'rust-analyzer', version = '2026-12-14' },
   -- Rust/C/C++ debugger (LLDB based), used by the Rust launch config in lua/custom/plugins/debug.lua.
   { 'codelldb', version = 'v1.12.3' },
-  { 'lua-language-server', version = '3.19.2' },
+  { 'lua-language-server', version = '3.19.4' },
   -- Lua formatter (conform); same version as the repo's mise.toml pin used by `mise run check`.
-  { 'stylua', version = 'v2.6.0' },
+  { 'stylua', version = 'v2.7.0' },
 }
 
 -- Treesitter parsers installed on startup (others are installed when a file type first needs one). Their revisions
