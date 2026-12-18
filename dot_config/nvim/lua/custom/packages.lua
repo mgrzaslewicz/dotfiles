@@ -185,6 +185,29 @@ local function latest_version(name)
   return ok_version and version or nil
 end
 
+--- First URL the server says does not exist. Other failures (no connection, 5xx) are not proof of that, so they do not count.
+---@param urls string[]
+---@param status fun(url: string): integer HTTP status, 0 without an answer
+---@return string|nil
+function M.missing_download(urls, status)
+  for _, url in ipairs(urls) do
+    local code = status(url)
+    if code == 404 or code == 410 then return url end
+  end
+end
+
+local function http_status(url)
+  local result = vim.system({ 'curl', '-sSLI', '--max-time', '60', '-o', '/dev/null', '-w', '%{http_code}', url }, { text = true }):wait()
+  return tonumber(result.stdout) or 0
+end
+
+-- What Mason would download for this version on this platform; empty for packages it installs another way (npm, ...).
+local function download_urls(name, version)
+  local spec = require('mason-registry').get_package(name).spec
+  local parsed = require('mason-core.installer.compiler').parse(spec, { version = version }):get_or_throw()
+  return vim.tbl_map(function(download) return download.download_url end, parsed.source.downloads or {})
+end
+
 --- Update mode. Writes new pins and lockfile, and the commit body to `report_path`.
 ---@param report_path string
 function M.update(report_path)
@@ -202,6 +225,15 @@ function M.update(report_path)
   local new_pins = {}
   for _, tool in ipairs(old_pins) do
     local latest = latest_version(tool[1]) or tool.version
+    if latest ~= tool.version then
+      -- The registry can announce a version whose download does not exist: jdtls v1.64.0 came with the build timestamp
+      -- of v1.63.0 in its URL. Keep the pin then; a later update takes the version once the registry is fixed.
+      local missing = M.missing_download(download_urls(tool[1], latest), http_status)
+      if missing then
+        io.stderr:write(('nvim-packages: %s stays at %s, no download for %s: %s\n'):format(tool[1], tool.version, latest, missing))
+        latest = tool.version
+      end
+    end
     table.insert(new_pins, { tool[1], version = latest })
     if latest ~= tool.version then text = M.set_pin(text, tool[1], latest) end
   end

@@ -63,6 +63,20 @@ T['newest_tag ignores tags that do not match the prefix and pattern'] = function
   eq(packages.newest_tag({ 'other/v1.0.0', 'kotlin-lsp/v1.0.0-rc1' }, 'kotlin-lsp/v'), nil)
 end
 
+T['missing_download names the first download that is gone'] = function()
+  local statuses = { ['https://x/ok'] = 200, ['https://x/gone'] = 404 }
+  local function status(url) return statuses[url] end
+  eq(packages.missing_download({ 'https://x/ok', 'https://x/gone' }, status), 'https://x/gone')
+  eq(packages.missing_download({ 'https://x/ok' }, status), nil)
+  eq(packages.missing_download({}, status), nil)
+end
+
+T['missing_download does not take a failed connection or server error for a missing file'] = function()
+  for _, code in ipairs { 0, 403, 500, 503 } do
+    eq(packages.missing_download({ 'https://x/a' }, function() return code end), nil)
+  end
+end
+
 T['report writes one line per change, short revisions, major flagged'] = function()
   local body = packages.report(
     { { name = 'jdtls', from = 'v1.63.0', to = 'v2.0.0', major = true } },
