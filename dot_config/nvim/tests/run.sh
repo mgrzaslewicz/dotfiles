@@ -53,7 +53,11 @@ if [ "$layer" = tests ]; then
 else
   # Real installs and builds: Mason tools, treesitter parsers, Gradle/Maven caches, all inside the state dir.
   unset NVIM_TEST
-  export GRADLE_USER_HOME=$state/gradle MAVEN_ARGS="-Dmaven.repo.local=$state/m2"
+  # Build daemons otherwise stay for hours, one per Gradle version plus Kotlin's (2.5 GB after a run), and starve the
+  # LSP servers in a small container: Gradle's exit after 15 s idle, Maven compiles Kotlin without a daemon.
+  export GRADLE_USER_HOME=$state/gradle MAVEN_ARGS="-Dmaven.repo.local=$state/m2 -Dkotlin.compiler.daemon=false"
+  mkdir -p "$GRADLE_USER_HOME"
+  echo 'org.gradle.daemon.idletimeout=15000' >"$GRADLE_USER_HOME/gradle.properties"
   nvim --clean --headless -l tests/e2e/preflight.lua
   # Installs what is missing (plugins, pinned Mason packages, parsers) and checks the result; fast when up to date.
   nvim --headless -c 'luafile tests/e2e/bootstrap.lua'

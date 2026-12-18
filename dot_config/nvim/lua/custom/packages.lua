@@ -218,6 +218,9 @@ function M.update(report_path)
   local plugins_before = read_plugins(lock_path)
   local old_pins = vim.deepcopy(require('custom.tools').mason)
 
+  -- The plugins on disk can be ahead of the lockfile (an earlier update failed and its lockfile was reset). Vim.pack
+  -- records only revisions it moves, so without going back first those bumps would be silently left out.
+  vim.pack.update(nil, { offline = true, target = 'lockfile', force = true })
   vim.pack.update(nil, { force = true })
   refresh_registry()
 
