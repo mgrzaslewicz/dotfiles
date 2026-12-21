@@ -40,5 +40,42 @@ case "$1 $2" in
     update --argjson number "$3" --arg base "$(option --base)" 'map(if .number == $number then .baseRefName = $base else . end)'
     log_call "edit $3 -> $(option --base)"
     ;;
+  "repo view")
+    jq -rn "{viewerDefaultMergeMethod: \"$(cat "$GH_STATE/merge-method" 2>/dev/null || echo SQUASH)\"} | $filter"
+    ;;
+  "pr view")
+    # $GH_STATE/checks: a statusCheckRollup per line, each view takes the next one, the last one stays
+    checks='[{"state":"SUCCESS"}]'
+    if [ -s "$GH_STATE/checks" ]; then
+      checks=$(sed -n 1p "$GH_STATE/checks")
+      [ "$(wc -l <"$GH_STATE/checks")" -le 1 ] || { sed 1d "$GH_STATE/checks" >"$GH_STATE/checks.new" && mv "$GH_STATE/checks.new" "$GH_STATE/checks"; }
+    fi
+    log_call "view $3"
+    head=$(jq -r --argjson number "$3" '.[] | select(.number == $number) | .headRefName' "$prs")
+    oid=$(git ls-remote origin "refs/heads/$head" | cut -f1)
+    jq --argjson number "$3" --arg oid "$oid" --argjson checks "$checks" '.[] | select(.number == $number)
+      | {mergeable: "MERGEABLE", mergeStateStatus: "CLEAN"} + . + {headRefOid: $oid, statusCheckRollup: $checks}' "$prs" | jq -r "$filter"
+    ;;
+  "pr merge")
+    log_call "merge $3 $4"
+    pr=$(jq --argjson number "$3" '.[] | select(.number == $number)' "$prs")
+    head=$(jq -r .headRefName <<<"$pr")
+    [ "$(option --match-head-commit)" = "$(git ls-remote origin "refs/heads/$head" | cut -f1)" ] || { echo "head changed" >&2; exit 1; }
+    clone=$(mktemp -d)
+    git clone -q "$(git remote get-url origin)" "$clone"
+    (
+      cd "$clone"
+      git switch -q "$(jq -r .baseRefName <<<"$pr")"
+      case "$4" in
+        --squash) git merge -q --squash "origin/$head" >/dev/null && git commit -qm "$(jq -r .title <<<"$pr") (#$3)" ;;
+        --merge) git merge -q --no-ff -m "Merge #$3" "origin/$head" ;;
+        *) echo "fake gh: merge method $4" >&2; exit 1 ;;
+      esac
+      git push -q
+      [ ! -e "$GH_STATE/after-merge" ] || . "$GH_STATE/after-merge"
+    )
+    rm -rf "$clone"
+    update --argjson number "$3" 'map(if .number == $number then .state = "MERGED" else . end)'
+    ;;
   *) echo "fake gh: unexpected: $*" >&2; exit 1 ;;
 esac

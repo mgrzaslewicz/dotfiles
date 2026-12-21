@@ -54,6 +54,8 @@ nearest_point() {
 # All of the branch's changes are in the trunk, whatever the merge method was
 is_merged() {
   local tree base commits squashed
+  # git land merged exactly this commit
+  [ "$(git config --get "branch.${1#refs/heads/}.landed" || true)" != "$(git rev-parse "$1")" ] || return 0
   # Merging it would not change the trunk
   if tree=$(git merge-tree --write-tree "$TRUNK" "$1" 2>/dev/null); then
     [ "$tree" != "$(git rev-parse "$TRUNK^{tree}")" ] || return 0

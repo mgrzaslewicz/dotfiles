@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+#description merge the stack's pull requests into main/master from the bottom up, as their checks pass
+# Keep it compatible with bash 3.2 (macOS): no associative arrays, no mapfile.
+set -euo pipefail
+PROGRAM=git-land
+COMMANDS="$(cd "$(dirname "$0")" && pwd)"
+. "$COMMANDS/../lib/git-stack.sh"
+export GH_PROMPT_DISABLED=1
+
+# Seconds: between two looks at a pull request, for checks to show up after a push, and to wait for them at most
+POLL="${GIT_LAND_POLL:-15}"
+GRACE="${GIT_LAND_GRACE:-30}"
+TIMEOUT="${GIT_LAND_TIMEOUT:-3600}"
+
+usage() {
+  cat <<'USAGE'
+Usage: git land [-y|--yes] [--one] [--squash|--merge|--rebase]
+
+Merges the pull requests of the current branch and every branch below it, bottom first. For each one it waits until the
+checks have passed and merges it, then rebases the rest of the stack onto the new trunk and pushes it, which starts its
+checks again. Everything has to be submitted first (git submit).
+
+Stops at the first problem: failed checks, missing or negative review, draft, conflict, or anything else that keeps
+GitHub from allowing the merge. What was merged until then stays merged. Run it again to go on.
+
+  -y, --yes  do not ask for confirmation
+  --one      only merge the lowest pull request
+  --squash   merge method, by default the one GitHub suggests for the repository
+  --merge    merge method
+  --rebase   merge method
+USAGE
+}
+
+YES=""
+ONE=""
+METHOD=""
+FETCH=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -y | --yes) YES=1 ;;
+    --one) ONE=1 ;;
+    --squash | --merge | --rebase) METHOD="$1" ;;
+    -h | --help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
+git remote get-url origin >/dev/null 2>&1 || die "there is no remote called origin"
+
+# pull_request <branch>: number of its open pull request
+pull_request() {
+  local number
+  number=$(gh pr list --head "$1" --state open --json number,isCrossRepository \
+    --jq '[.[] | select(.isCrossRepository != true)][0].number // empty') || die "could not get the pull request of $1"
+  [ -n "$number" ] || die "$1 has no open pull request, run: git submit"
+  echo "$number"
+}
+
+# wait_until_mergeable <number> <branch> <pushed at, empty if not by this run>: returns once it can be merged, dies
+# when it cannot. Checks take a moment to show up after a push, so for a while their absence means nothing.
+wait_until_mergeable() {
+  local number="$1" branch="$2" pushed="$3" started status last="" waited
+  local state draft review base oid merge_state mergeable checks
+  started=$(date +%s)
+  while :; do
+    status=$(gh pr view "$number" --json state,isDraft,reviewDecision,baseRefName,headRefOid,mergeStateStatus,mergeable,statusCheckRollup \
+      --jq "$CHECKS_JQ"' [.state, .isDraft, (.reviewDecision | if . == "" or . == null then "-" else . end), .baseRefName, .headRefOid,
+        .mergeStateStatus, .mergeable, (.statusCheckRollup | checks)] | map(tostring) | join(" ")') || die "could not get #$number"
+    read -r state draft review base oid merge_state mergeable checks <<<"$status"
+    waited=$(($(date +%s) - ${pushed:-$started}))
+
+    [ "$state" = OPEN ] || die "#$number ($branch) is not open any more: $state"
+    [ "$draft" != true ] || die "#$number ($branch) is a draft"
+    [ "$base" = "$TRUNK_BRANCH" ] || die "#$number ($branch) goes into $base, not $TRUNK_BRANCH, run: git submit"
+    case "$review" in CHANGES_REQUESTED | REVIEW_REQUIRED) die "#$number ($branch) needs an approving review: $review" ;; esac
+    if [ "$oid" != "$(tip "$branch")" ]; then
+      [ "$waited" -lt "$GRACE" ] || die "#$number has other commits than your $branch, run: git submit"
+      checks="waiting for GitHub to see the push"
+    elif [ "$checks" = failing ]; then
+      die "checks failed: #$number ($branch), see: gh pr checks $number"
+    elif [ "$mergeable" = CONFLICTING ] || [ "$merge_state" = DIRTY ]; then
+      die "#$number ($branch) conflicts with $TRUNK_BRANCH, run: git restack && git submit"
+    elif [ "$merge_state" = BEHIND ]; then
+      die "#$number ($branch) has to be up to date with $TRUNK_BRANCH, run: git restack && git submit"
+    elif [ "$checks" != running ] && [ "$mergeable" != UNKNOWN ] && [ "$merge_state" != UNKNOWN ]; then
+      if [ "$waited" -ge "$GRACE" ] || { [ "$checks" = passed ] && [ -z "$pushed" ]; }; then
+        [ "$merge_state" != BLOCKED ] || die "GitHub does not allow to merge #$number ($branch) yet, see: gh pr view $number --web"
+        return 0
+      fi
+    fi
+    [ "$waited" -lt "$TIMEOUT" ] || die "gave up waiting for #$number ($branch)"
+    [ "$checks" = "$last" ] || echo "#$number ($branch): checks: $checks, waiting"
+    last="$checks"
+    sleep "$POLL"
+  done
+}
+
+# A merge queue only takes the pull request in, the merge itself comes later
+wait_until_merged() {
+  local number="$1" started state last=""
+  started=$(date +%s)
+  while :; do
+    state=$(gh pr view "$number" --json state --jq .state) || die "could not get #$number"
+    [ "$state" != MERGED ] || return 0
+    [ "$state" = OPEN ] || die "#$number was closed instead of merged"
+    [ $(($(date +%s) - started)) -lt "$TIMEOUT" ] || die "gave up waiting for #$number to be merged"
+    [ -n "$last" ] || echo "#$number: waiting for GitHub to merge it"
+    last=1
+    sleep "$POLL"
+  done
+}
+
+enter_stack
+if ! is_empty "$CURRENT" && is_merged "refs/heads/$CURRENT"; then
+  echo "$CURRENT is already merged into $TRUNK_NAME, nothing to land."
+  exit 0
+fi
+load_stack
+
+# Everything that would stop it halfway and can be known now
+require_clean "$HERE"
+echo "To land into $TRUNK_NAME:"
+remote_tips=$(git ls-remote origin 'refs/heads/*')
+for i in "${!STACK[@]}"; do
+  branch="${STACK[$i]}"
+  worktree=$(worktree_of "$branch")
+  if [ -n "$worktree" ]; then
+    [ -d "$worktree" ] || die "$branch is checked out in $worktree, which is missing here (git worktree prune removes stale ones)"
+    require_clean "$worktree"
+  fi
+  number=$(pull_request "$branch")
+  grep -qxF "$(tip "$branch")"$'\t'"refs/heads/$branch" <<<"$remote_tips" || die "$branch is not pushed as it is here, run: git submit"
+  if [ -z "$ONE" ] || [ "$i" = 0 ]; then echo "  #$number $branch"; fi
+done
+if [ -z "$METHOD" ]; then
+  METHOD=$(gh repo view --json viewerDefaultMergeMethod --jq .viewerDefaultMergeMethod) || die "could not get the merge method"
+  METHOD="--$(tr '[:upper:]' '[:lower:]' <<<"$METHOD")"
+fi
+if [ -z "$YES" ]; then
+  [ -t 0 ] || die "not a terminal, confirm with --yes"
+  read -r -p "Merge into $TRUNK_BRANCH (${METHOD#--}), each once its checks pass? [y/N] " answer
+  case "$answer" in y | Y | yes) ;; *) echo "Aborted."; exit 1 ;; esac
+fi
+
+pushed=""
+while :; do
+  branch="${STACK[0]}"
+  number=$(pull_request "$branch")
+  sha=$(tip "$branch")
+  echo
+  wait_until_mergeable "$number" "$branch" "$pushed"
+  echo "Merging #$number ($branch)"
+  gh pr merge "$number" "$METHOD" --match-head-commit "$sha" || die "could not merge #$number ($branch)"
+  wait_until_merged "$number"
+  # For git restack and git tidy, which otherwise have to find its changes in the trunk
+  git config "branch.$branch.landed" "$sha"
+
+  if [ "$branch" = "$CURRENT" ]; then
+    echo
+    echo "Landed. Once you are off the branches, git tidy deletes them."
+    exit 0
+  fi
+  "$COMMANDS/git-restack" || die "$branch is merged, the rest of the stack is not. After the steps above: git submit && git land"
+  pushed=$(date +%s)
+  "$COMMANDS/git-submit" --no-fetch || die "$branch is merged, the rest of the stack is not. Go on with: git submit && git land"
+  load_trunk
+  load_tips
+  load_stack
+  if [ -n "$ONE" ]; then
+    echo
+    echo "Landed $branch. Next: #$(pull_request "${STACK[0]}") ${STACK[0]}"
+    exit 0
+  fi
+done
