@@ -77,6 +77,9 @@ run = "tests/git-land.sh"
 [tasks."test:git:verify-all"]
 run = "tests/git-verify-all.sh"
 
+[tasks."test:git:carve"]
+run = "tests/git-carve.sh"
+
 [tasks."nvim:update"]
 description = "Bump Neovim plugins and Mason pins to latest, check (re-record LSP contracts and e2e if a Mason pin moved), commit on this branch; no push"
 run = 'NVIM_PACKAGES_REPO="$MISE_PROJECT_ROOT" dot_local/bin/executable_nvim-packages update'

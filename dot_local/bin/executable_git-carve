@@ -1,0 +1,218 @@
+#!/usr/bin/env bash
+#description split a branch that got too big into a stack of smaller ones, by path or by commit
+# Keep it compatible with bash 3.2 (macOS): no associative arrays, no mapfile.
+set -euo pipefail
+PROGRAM=git-carve
+. "$(dirname "$0")/../lib/git-stack.sh"
+
+usage() {
+  cat <<'USAGE'
+Usage: git carve [-n|--dry-run] <name>=<path>[,<path>...]... [<name>]
+       git carve [-n|--dry-run] <name>=@<commit>... <name>
+       git carve
+
+Creates a stack of new branches, lowest first, that together contain exactly the changes of the current branch. The
+current branch stays as it is.
+
+By path: each branch gets one commit with the changes of these files or folders (git pathspecs, from the top of the
+repository). A file goes to the first branch that matches. A last name without paths takes everything left over.
+  git carve schema=db api=src/api,src/dto rest
+
+By commit: each branch ends at that commit and keeps the original commits. The last name takes the remaining ones.
+  git carve prepare=@HEAD~3 feature
+
+Without arguments it lists the commits and files of the branch, and suggests a split by folder.
+
+The lower branches are not necessarily working on their own, only the top one is known to be the same as before:
+git verify-all tests them.
+
+  -n, --dry-run  show the resulting branches, create nothing
+USAGE
+}
+
+DRY_RUN=""
+SPECS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -n | --dry-run) DRY_RUN=1 ;;
+    -h | --help) usage; exit 0 ;;
+    -*) usage >&2; exit 2 ;;
+    *) SPECS+=("$1") ;;
+  esac
+  shift
+done
+
+FETCH=""
+enter_stack
+require_clean "$HERE"
+find_open_parent "$CURRENT"
+TIP=$(tip "$CURRENT")
+# Lines, so paths with a newline are not supported; the final comparison would notice
+FILES=$(git diff-tree -r --no-renames --name-only -z "$BASE" "$TIP" | tr '\0' '\n')
+[ -n "$FILES" ] || die "$CURRENT has no changes to split"
+
+suggest() {
+  local name path groups
+  echo "Commits of $CURRENT on top of ${PARENT:-$TRUNK_NAME}:"
+  git log --format='  %h %s' "$BASE..$TIP"
+  echo "Files:"
+  sed 's/^/  /' <<<"$FILES"
+  # The first level at which the files are in different folders
+  groups=$(awk -F / '
+    { files[NR] = $0 }
+    END {
+      prefix = ""
+      while (1) {
+        split(substr(files[1], length(prefix) + 1), parts, "/")
+        next_prefix = prefix parts[1] "/"
+        for (i = 1; i <= NR; i++) if (index(files[i], next_prefix) != 1) break
+        if (i <= NR) break
+        prefix = next_prefix
+      }
+      for (i = 1; i <= NR; i++) {
+        relative = substr(files[i], length(prefix) + 1)
+        slash = index(relative, "/")
+        if (!slash) { rest = 1; continue }
+        folder = substr(relative, 1, slash - 1)
+        if (!(folder in seen)) { seen[folder] = 1; print prefix folder; count++ }
+      }
+      if (rest) print "."
+    }' <<<"$FILES")
+  echo
+  if [ "$(wc -l <<<"$groups")" -lt 2 ]; then
+    echo "All in one folder, see git carve -h for how to split it."
+    return
+  fi
+  printf 'By folder:\n  git carve'
+  while read -r path; do
+    if [ "$path" != . ]; then
+      name=$(basename "$path" | tr -c 'A-Za-z0-9_\n-' '-')
+      printf ' %q' "$CURRENT-$name=$path"
+    else
+      printf ' %q' "$CURRENT-rest"
+    fi
+  done <<<"$groups"
+  echo
+}
+
+if [ ${#SPECS[@]} -eq 0 ]; then
+  suggest
+  exit 0
+fi
+
+# Check the names, and find out which kind of split it is
+NAMES=()
+VALUES=()
+kind=""
+for i in "${!SPECS[@]}"; do
+  spec="${SPECS[$i]}"
+  name="${spec%%=*}"
+  value=""
+  case "$spec" in
+    *=@*) value="${spec#*=@}"; this=commit ;;
+    *=*) value="${spec#*=}"; this=path ;;
+    *) this="" ;;
+  esac
+  git check-ref-format --branch "$name" >/dev/null 2>&1 || die "not a valid branch name: $name"
+  ! tip "$name" >/dev/null || die "branch $name already exists"
+  for other in ${NAMES[@]+"${NAMES[@]}"}; do
+    [ "$other" != "$name" ] || die "$name is there twice"
+  done
+  if [ -z "$this" ]; then
+    [ "$i" = $((${#SPECS[@]} - 1)) ] || die "$name has no paths or commit, which only the last one may leave out"
+  else
+    [ -n "$value" ] || die "nothing given for $name"
+    [ -z "$kind" ] || [ "$kind" = "$this" ] || die "cannot mix paths and commits"
+    kind="$this"
+  fi
+  NAMES+=("$name")
+  VALUES+=("$value")
+done
+[ -n "$kind" ] || die "one branch is no split, see: git carve -h"
+
+# Both fill COMMITS, the new tips. Objects nobody refers to are all they leave behind when they fail.
+COMMITS=()
+
+split_by_commit() {
+  local i commit previous="$BASE"
+  for i in "${!NAMES[@]}"; do
+    commit="$TIP"
+    if [ -n "${VALUES[$i]}" ]; then
+      commit=$(git rev-parse --verify --quiet "${VALUES[$i]}^{commit}") || die "no commit ${VALUES[$i]}"
+    fi
+    is_ancestor "$commit" "$TIP" || die "${VALUES[$i]} is not part of $CURRENT"
+    if [ "$commit" = "$previous" ] || ! is_ancestor "$previous" "$commit"; then
+      die "no commits for ${NAMES[$i]}. The order is oldest first, after $(git rev-parse --short "$BASE")"
+    fi
+    COMMITS+=("$commit")
+    previous="$commit"
+  done
+  [ "$previous" = "$TIP" ] || die "commits left over after ${VALUES[$((${#VALUES[@]} - 1))]}, add a last name for them"
+}
+
+message_for() { # <name> <file...>
+  local name="$1" subjects
+  shift
+  subjects=$(git --literal-pathspecs log --reverse --topo-order --no-merges --format=%s "$BASE..$TIP" -- "$@")
+  if [ "$(wc -l <<<"$subjects")" -eq 1 ] && [ -n "$subjects" ]; then
+    git --literal-pathspecs log --no-merges --format=%B "$BASE..$TIP" -- "$@"
+  else
+    printf '%s: part of %s\n\n%s\n' "$name" "$CURRENT" "$(sed 's/^/- /' <<<"$subjects")"
+  fi
+}
+
+split_by_path() {
+  local i left="$FILES" matching mine tree parent="$BASE" changes path files patterns
+  changes=$(git diff-tree -r --no-renames --raw --no-abbrev -z "$BASE" "$TIP" | tr '\0' '\n')
+  # An index of its own, so that the worktree's is not touched
+  INDEX_FOLDER=$(mktemp -d)
+  trap 'rm -rf "$INDEX_FOLDER"' EXIT
+  export GIT_INDEX_FILE="$INDEX_FOLDER/index"
+  git read-tree "$BASE"
+  for i in "${!NAMES[@]}"; do
+    mine="$left"
+    if [ -n "${VALUES[$i]}" ]; then
+      IFS=, read -r -a patterns <<<"${VALUES[$i]}"
+      matching=$(git diff-tree -r --no-renames --name-only -z "$BASE" "$TIP" -- "${patterns[@]}" | tr '\0' '\n')
+      mine=$(grep -xF -f <(echo "$matching") <<<"$left" || true)
+      [ -n "$matching" ] || mine=""
+    fi
+    [ -n "$mine" ] || die "no changes left for ${NAMES[$i]}"
+    left=$(grep -vxF -f <(echo "$mine") <<<"$left" || true)
+
+    # Lines alternate between ":<old mode> <new mode> <old blob> <new blob> <status>" and the path. Mode 0 deletes.
+    { echo "$mine"; echo; echo "$changes"; } | awk '
+      !changes && $0 == "" { changes = NR; next }
+      !changes { mine[$0] = 1; next }
+      (NR - changes) % 2 { split($0, meta, " "); next }
+      $0 in mine { print meta[2] " " meta[4] "\t" $0 }' | git update-index --replace --index-info
+    tree=$(git write-tree)
+    files=()
+    while IFS= read -r path; do files+=("$path"); done <<<"$mine"
+    parent=$(message_for "${NAMES[$i]}" "${files[@]}" | git commit-tree "$tree" -p "$parent")
+    COMMITS+=("$parent")
+  done
+  [ -z "$left" ] || die "not in any branch, add a last name without paths for them:
+$left"
+  [ "$tree" = "$(git rev-parse "$TIP^{tree}")" ] || die "the result would differ from $CURRENT, nothing was created"
+  unset GIT_INDEX_FILE
+}
+
+"split_by_$kind"
+
+echo "Stack on ${PARENT:-$TRUNK_NAME}:"
+previous="$BASE"
+for i in "${!NAMES[@]}"; do
+  echo "  ${NAMES[$i]}:$(git diff --shortstat "$previous" "${COMMITS[$i]}")"
+  git -c core.quotePath=false diff --no-renames --name-status "$previous" "${COMMITS[$i]}" | sed 's/^/    /'
+  previous="${COMMITS[$i]}"
+done
+[ -z "$DRY_RUN" ] || exit 0
+
+# All or none. The reflog message is not one of a branch created on somebody else's commit: git restack goes by that.
+for i in "${!NAMES[@]}"; do
+  echo "create refs/heads/${NAMES[$i]} ${COMMITS[$i]}"
+done | git update-ref --create-reflog -m "carve: part of $CURRENT" --stdin
+top="${NAMES[$((${#NAMES[@]} - 1))]}"
+echo
+echo "Created. $CURRENT is unchanged, $top has the same content. To go on: git switch $top"
