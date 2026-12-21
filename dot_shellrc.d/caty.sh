@@ -1,0 +1,3 @@
+caty() {
+  cat -- "$@" | clipy
+}
