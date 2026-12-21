@@ -45,15 +45,6 @@ MAIN_WORKTREE=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 find_trunk
 load_trunk
 
-# The branch only points at a trunk commit. It was not merged, work on it has not started yet.
-is_empty() {
-  is_ancestor "refs/heads/$1" "$TRUNK" || return 1
-  owns "$1" "$(tip "$1")" || return 0
-  # Without a reflog there is no telling, so do not take it for merged
-  case "$(git log -g -1 --format=%gs "refs/heads/$1" -- 2>/dev/null)" in "" | pull*": Fast-forward") return 0 ;; esac
-  return 1
-}
-
 is_locked() {
   git worktree list --porcelain | WORKTREE="$1" awk '
     /^worktree / { current = (substr($0, 10) == ENVIRON["WORKTREE"]) }
@@ -65,7 +56,7 @@ is_locked() {
 reason_to_keep() {
   local worktree rebasing status
   rebasing=$(rebasing_worktree "$1")
-  worktree=$(git for-each-ref --format='%(worktreepath)' "refs/heads/$1")
+  worktree=$(worktree_of "$1")
   if [ -n "$rebasing" ]; then
     echo "being rebased in $rebasing"
   elif [ -z "$worktree" ]; then
@@ -85,7 +76,7 @@ reason_to_keep() {
 
 remove_branch() {
   local branch="$1" worktree name same_name
-  worktree=$(git for-each-ref --format='%(worktreepath)' "refs/heads/$branch")
+  worktree=$(worktree_of "$branch")
   if [ -n "$worktree" ]; then
     # workmux looks worktrees up by directory name, which is only safe when it is unique. It would ask about
     # squash-merged branches, hence -f: everything it would check has been checked here.
@@ -124,7 +115,6 @@ SURVIVORS=()
 kept=""
 empty=""
 while read -r branch; do
-  case "$branch" in main | master | "$TRUNK_BRANCH") continue ;; esac
   if is_empty "$branch"; then
     empty="$empty $branch"
   elif is_merged "refs/heads/$branch"; then
@@ -136,7 +126,7 @@ while read -r branch; do
     kept="$kept  $branch: $reason"$'\n'
   fi
   SURVIVORS+=("$branch")
-done < <(git for-each-ref --format='%(refname:lstrip=2)' refs/heads/)
+done < <(work_branches)
 
 [ -z "$kept" ] || printf 'Merged into %s, but kept:\n%s' "$TRUNK_NAME" "$kept"
 [ -z "$empty" ] || echo "No commits of their own yet, kept:$empty"
@@ -146,7 +136,7 @@ if [ ${#DELETE[@]} -eq 0 ]; then
 fi
 echo "Merged into $TRUNK_NAME, to delete:"
 for branch in "${DELETE[@]}"; do
-  worktree=$(git for-each-ref --format='%(worktreepath)' "refs/heads/$branch")
+  worktree=$(worktree_of "$branch")
   echo "  $branch${worktree:+ (and worktree $worktree)}"
 done
 [ -z "$DRY_RUN" ] || exit 0

@@ -51,7 +51,7 @@ run = ["mise run check:format", "mise run test", "mise run check:types"]
 
 [tasks."test:git"]
 description = "Tests of the git-* commands and their tab completion, against throwaway repos (tests/git-*.sh, in parallel)"
-depends = ["test:git:restack", "test:git:tidy", "test:git:completion"]
+depends = ["test:git:*"]
 
 [tasks."test:git:restack"]
 run = "tests/git-restack.sh"

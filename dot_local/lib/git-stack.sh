@@ -10,6 +10,12 @@ die() {
 
 tip() { git rev-parse --verify --quiet "refs/heads/$1^{commit}"; }
 is_ancestor() { git merge-base --is-ancestor "$1" "$2"; }
+worktree_of() { git for-each-ref --format='%(worktreepath)' "refs/heads/$1"; }
+work_branches() { git for-each-ref --format='%(refname:lstrip=2)' refs/heads/ | grep -vxF -e main -e master -e "$TRUNK_BRANCH" || true; }
+
+require_clean() {
+  [ -z "$(git -C "$1" status --porcelain --untracked-files=no)" ] || die "uncommitted changes in $1, commit them first"
+}
 
 # Tips the branch reached by its own work. Entries where it only landed on another branch's commit (creation,
 # fast-forward merge, reset, rebase of an empty branch) say nothing about which of the two is the parent.
@@ -114,4 +120,133 @@ load_trunk() {
     git fetch --quiet origin "$TRUNK_BRANCH" || die "could not fetch $TRUNK_NAME (--no-fetch uses the last fetched one)"
   fi
   TRUNK=$(git rev-parse --verify "$TRUNK_REF^{commit}")
+}
+
+# The branch only points at a trunk commit. It was not merged, work on it has not started yet.
+is_empty() {
+  is_ancestor "refs/heads/$1" "$TRUNK" || return 1
+  owns "$1" "$(tip "$1")" || return 0
+  # Without a reflog there is no telling, so do not take it for merged
+  case "$(git log -g -1 --format=%gs "refs/heads/$1" -- 2>/dev/null)" in "" | pull*": Fast-forward") return 0 ;; esac
+  return 1
+}
+
+# Every branch's current and own tips, as "tip <branch> <sha>" and "own <branch> <sha>" lines. Read once, as
+# find_parent compares a branch with all others: call this again after moving branches.
+load_tips() {
+  local branch
+  ALL_TIPS=$(
+    git for-each-ref --format='tip %(refname:lstrip=2) %(objectname)' refs/heads/
+    while read -r branch; do
+      own_tips "$branch" | sed "s|^|own $branch |"
+    done < <(git for-each-ref --format='%(refname:lstrip=2)' refs/heads/)
+  )
+}
+
+# find_parent <branch>: sets PARENT (empty for the trunk) and BASE, the commit the branch's own commits start after
+find_parent() {
+  local branch="$1" branch_tip commits configured point found
+  branch_tip=$(tip "$branch")
+  commits=$(git rev-list --topo-order "$TRUNK..$branch_tip")
+  PARENT=""
+  BASE=$(git merge-base "$TRUNK" "$branch_tip") || die "$branch and $TRUNK_NAME have no common history"
+
+  configured=$(git config --get "branch.$branch.restackParent" || true)
+  if [ -n "$configured" ]; then
+    [ "$configured" != "$TRUNK_BRANCH" ] || return 0
+    [ "$configured" != "$branch" ] || die "branch.$branch.restackParent points at the branch itself"
+    tip "$configured" >/dev/null || die "parent '$configured' of $branch does not exist, fix or remove it:
+  git config --unset branch.$branch.restackParent"
+    PARENT="$configured"
+    point=$(nearest_point "$commits" "$configured")
+    if [ -n "$point" ]; then
+      BASE="${point#* }"
+    else
+      BASE=$(git merge-base "$configured" "$branch_tip") || die "$branch and $configured have no common history"
+    fi
+    return 0
+  fi
+
+  [ -n "$commits" ] || return 0
+  [ -n "${ALL_TIPS:-}" ] || load_tips
+  # Prints the commit and the branches it is a tip of, for the nearest commit that has any
+  found=$({
+    git for-each-ref --contains "$branch_tip" --format='above %(refname:lstrip=2)' refs/heads/
+    echo "$ALL_TIPS"
+    sed 's/^/commit /' <<<"$commits"
+  } | BRANCH="$branch" TRUNK_BRANCH="$TRUNK_BRANCH" awk '
+    function is_candidate(name) {
+      if (name == branch || name == ENVIRON["TRUNK_BRANCH"]) return 0
+      if (!(name in above)) return 1
+      # It sits above, unless it is at the same commit and only it made that commit: then this branch is still empty
+      return tips[name] == tips[branch] && ((name, tips[branch]) in own) && !((branch, tips[branch]) in own)
+    }
+    BEGIN { branch = ENVIRON["BRANCH"] }
+    $1 == "above" { above[$2] = 1 }
+    $1 == "tip" { tips[$2] = $3 }
+    $1 == "own" { own[$2, $3] = 1 }
+    ($1 == "tip" || $1 == "own") && !(($2, $3) in seen) { seen[$2, $3] = 1; at[$3] = at[$3] " " $2 }
+    $1 == "commit" && !done && ($2 in at) {
+      count = split(at[$2], names, " ")
+      owners = others = ""
+      for (i = 1; i <= count; i++) {
+        if (!is_candidate(names[i])) continue
+        if ((names[i], $2) in own) owners = owners " " names[i]
+        else others = others " " names[i]
+      }
+      if (owners != "" || others != "") { print $2 (owners != "" ? owners : others); done = 1 }
+    }')
+  [ -n "$found" ] || return 0
+  BASE="${found%% *}"
+  PARENT="${found#* }"
+  case "$PARENT" in *" "*) die "cannot tell the parent of $branch, it could be any of: $PARENT
+Set it with: git config branch.$branch.restackParent <parent>" ;; esac
+}
+
+# Like find_parent, but a parent merged into the trunk does not count. MERGED_PARENT is its name.
+find_open_parent() {
+  local base
+  find_parent "$1"
+  MERGED_PARENT=""
+  if [ -n "$PARENT" ] && is_merged "refs/heads/$PARENT"; then
+    MERGED_PARENT="$PARENT"
+    PARENT=""
+  fi
+  [ -z "$PARENT" ] || return 0
+  # Left by git tidy when it deleted the merged parent. Outdated, and ignored, once the branch was rebased.
+  base=$(git config --get "branch.$1.restackBase" || true)
+  if [ -n "$base" ] && is_ancestor "$BASE" "$base" 2>/dev/null && is_ancestor "$base" "refs/heads/$1"; then
+    BASE="$base"
+  fi
+}
+
+# Checks that the current branch can be part of a stack, sets HERE and CURRENT, and loads the trunk
+enter_stack() {
+  HERE=$(git rev-parse --show-toplevel) || exit 1
+  cd "$HERE"
+  ! rebase_in_progress "$HERE" || die "a rebase is in progress, finish it (git rebase --continue) or abort it first"
+  CURRENT=$(git symbolic-ref --quiet HEAD) || die "not on a branch"
+  CURRENT="${CURRENT#refs/heads/}"
+  tip "$CURRENT" >/dev/null || die "$CURRENT has no commits yet"
+  find_trunk
+  [ "$CURRENT" != "$TRUNK_BRANCH" ] || die "$CURRENT is the trunk, check out a branch of the stack"
+  load_trunk
+}
+
+# Sets STACK, PARENTS and BASES for the current branch, bottom first: parallel arrays, an empty parent is the trunk
+load_stack() {
+  local branch="$CURRENT" seen=$'\n'
+  STACK=()
+  PARENTS=()
+  BASES=()
+  while [ -n "$branch" ]; do
+    case "$seen" in *$'\n'"$branch"$'\n'*) die "the parents form a cycle at $branch, check: git config --get-regexp 'restackparent'" ;; esac
+    seen="$seen$branch"$'\n'
+    find_open_parent "$branch"
+    [ -z "$MERGED_PARENT" ] || echo "$MERGED_PARENT is already merged into $TRUNK_NAME, skipping it."
+    STACK=("$branch" ${STACK[@]+"${STACK[@]}"})
+    PARENTS=("$PARENT" ${PARENTS[@]+"${PARENTS[@]}"})
+    BASES=("$BASE" ${BASES[@]+"${BASES[@]}"})
+    branch="$PARENT"
+  done
 }
