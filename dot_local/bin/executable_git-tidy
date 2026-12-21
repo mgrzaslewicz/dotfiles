@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+#description delete branches already merged into main/master (also by squash), with their worktrees
+# Unlike `workmux rm --gone` it does not need the remote branch to be deleted, covers branches without a worktree, and
+# keeps stacks intact: a branch on top of a deleted one remembers where its own commits start, for git restack.
+# Worktrees are removed through workmux when it is there, so that it also closes the window and runs its hooks.
+#
+# Keep it compatible with bash 3.2 (macOS): no associative arrays, no mapfile.
+set -euo pipefail
+PROGRAM=git-tidy
+. "$(dirname "$0")/../lib/git-stack.sh"
+
+usage() {
+  cat <<'USAGE'
+Usage: git tidy [-n|--dry-run] [-y|--yes] [--no-fetch]
+
+Deletes local branches whose changes are all in the trunk (origin's main/master, or the local one when there is no
+remote), however they were merged, together with their worktrees. Remote branches are not touched.
+
+  -n, --dry-run  show what would be deleted, change nothing
+  -y, --yes      do not ask for confirmation
+  --no-fetch     do not fetch the trunk from origin first
+
+Kept: the branch you are on, branches without commits of their own, and branches whose worktree is locked or has
+uncommitted or untracked files. Ignored files (build output, .env) go away with the worktree.
+USAGE
+}
+
+DRY_RUN=""
+YES=""
+FETCH=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -n | --dry-run) DRY_RUN=1 ;;
+    -y | --yes) YES=1 ;;
+    --no-fetch) FETCH="" ;;
+    -h | --help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
+git rev-parse --git-dir >/dev/null || exit 1
+HERE=$(git rev-parse --show-toplevel 2>/dev/null || true)
+MAIN_WORKTREE=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+find_trunk
+load_trunk
+
+# The branch only points at a trunk commit. It was not merged, work on it has not started yet.
+is_empty() {
+  is_ancestor "refs/heads/$1" "$TRUNK" || return 1
+  owns "$1" "$(tip "$1")" || return 0
+  # Without a reflog there is no telling, so do not take it for merged
+  case "$(git log -g -1 --format=%gs "refs/heads/$1" -- 2>/dev/null)" in "" | pull*": Fast-forward") return 0 ;; esac
+  return 1
+}
+
+is_locked() {
+  git worktree list --porcelain | WORKTREE="$1" awk '
+    /^worktree / { current = (substr($0, 10) == ENVIRON["WORKTREE"]) }
+    current && /^locked/ { found = 1 }
+    END { exit !found }'
+}
+
+# Prints why a merged branch has to stay, nothing if it can go
+reason_to_keep() {
+  local worktree rebasing status
+  rebasing=$(rebasing_worktree "$1")
+  worktree=$(git for-each-ref --format='%(worktreepath)' "refs/heads/$1")
+  if [ -n "$rebasing" ]; then
+    echo "being rebased in $rebasing"
+  elif [ -z "$worktree" ]; then
+    return 0
+  elif [ "$worktree" = "$HERE" ]; then
+    echo "you are on it"
+  elif [ "$worktree" = "$MAIN_WORKTREE" ]; then
+    echo "checked out in the main worktree"
+  elif is_locked "$worktree"; then
+    echo "its worktree is locked: $worktree"
+  elif [ ! -d "$worktree" ]; then
+    echo "its worktree is missing here (git worktree prune removes stale ones): $worktree"
+  elif ! status=$(git -C "$worktree" status --porcelain --untracked-files=normal 2>&1) || [ -n "$status" ]; then
+    echo "uncommitted or untracked files in $worktree"
+  fi
+}
+
+remove_branch() {
+  local branch="$1" worktree name same_name
+  worktree=$(git for-each-ref --format='%(worktreepath)' "refs/heads/$branch")
+  if [ -n "$worktree" ]; then
+    # workmux looks worktrees up by directory name, which is only safe when it is unique. It would ask about
+    # squash-merged branches, hence -f: everything it would check has been checked here.
+    name=$(basename "$worktree")
+    same_name=$(git worktree list --porcelain | NAME="$name" awk '
+      /^worktree / { n = split($0, parts, "/"); if (parts[n] == ENVIRON["NAME"]) count++ }
+      END { print count + 0 }')
+    if [ "$same_name" = 1 ] && command -v workmux >/dev/null 2>&1; then
+      workmux remove --force "$name" </dev/null || return 1
+    fi
+    # Without workmux, or with the no-op stand-in inside the Claude container
+    [ ! -d "$worktree" ] || git worktree remove "$worktree" || return 1
+  fi
+  ! tip "$branch" >/dev/null || git branch -q -D "$branch"
+}
+
+# find_new_base <branch>: the branch is about to lose the deleted branch it sits on, so record where its own commits
+# start. Sets NEW_BASE, empty when it does not sit on any of them.
+find_new_base() {
+  local commits deleted point best=""
+  NEW_BASE=""
+  commits=$(git rev-list --topo-order "$TRUNK..refs/heads/$1")
+  [ -n "$commits" ] || return 0
+  for deleted in "${DELETE[@]}"; do
+    point=$(nearest_point "$commits" "$deleted")
+    [ -n "$point" ] || continue
+    if [ -z "$best" ] || [ "${point%% *}" -lt "$best" ]; then
+      best="${point%% *}"
+      NEW_BASE="${point#* }"
+    fi
+  done
+}
+
+DELETE=()
+SURVIVORS=()
+kept=""
+empty=""
+while read -r branch; do
+  case "$branch" in main | master | "$TRUNK_BRANCH") continue ;; esac
+  if is_empty "$branch"; then
+    empty="$empty $branch"
+  elif is_merged "refs/heads/$branch"; then
+    reason=$(reason_to_keep "$branch")
+    if [ -z "$reason" ]; then
+      DELETE+=("$branch")
+      continue
+    fi
+    kept="$kept  $branch: $reason"$'\n'
+  fi
+  SURVIVORS+=("$branch")
+done < <(git for-each-ref --format='%(refname:lstrip=2)' refs/heads/)
+
+[ -z "$kept" ] || printf 'Merged into %s, but kept:\n%s' "$TRUNK_NAME" "$kept"
+[ -z "$empty" ] || echo "No commits of their own yet, kept:$empty"
+if [ ${#DELETE[@]} -eq 0 ]; then
+  echo "Nothing to tidy."
+  exit 0
+fi
+echo "Merged into $TRUNK_NAME, to delete:"
+for branch in "${DELETE[@]}"; do
+  worktree=$(git for-each-ref --format='%(worktreepath)' "refs/heads/$branch")
+  echo "  $branch${worktree:+ (and worktree $worktree)}"
+done
+[ -z "$DRY_RUN" ] || exit 0
+
+if [ -z "$YES" ]; then
+  [ -t 0 ] || die "not a terminal, confirm with --yes"
+  read -r -p "Delete ${#DELETE[@]} branch(es)? [y/N] " answer
+  case "$answer" in y | Y | yes) ;; *) echo "Aborted."; exit 1 ;; esac
+fi
+
+# Before deleting anything: the reflogs this relies on go away with the branches. Harmless for a branch that is then
+# not deleted after all, git restack only uses the base when the parent is gone or merged.
+for branch in ${SURVIVORS[@]+"${SURVIVORS[@]}"}; do
+  find_new_base "$branch"
+  [ -z "$NEW_BASE" ] || git config "branch.$branch.restackBase" "$NEW_BASE"
+done
+
+failed=""
+for branch in "${DELETE[@]}"; do
+  sha=$(tip "$branch") || continue
+  # The answer may have taken a while, and agents may be at work
+  reason=$(reason_to_keep "$branch")
+  if [ -n "$reason" ] || ! is_merged "refs/heads/$branch"; then
+    echo "Kept $branch, it changed meanwhile${reason:+: $reason}" >&2
+    failed=1
+  elif remove_branch "$branch"; then
+    echo "Deleted $branch, restore with: git branch $branch $sha"
+    for child in ${SURVIVORS[@]+"${SURVIVORS[@]}"}; do
+      [ "$(git config --get "branch.$child.restackParent" || true)" != "$branch" ] ||
+        git config --unset "branch.$child.restackParent"
+    done
+  else
+    echo "Could not delete $branch" >&2
+    failed=1
+  fi
+done
+[ -z "$failed" ]

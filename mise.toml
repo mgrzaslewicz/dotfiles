@@ -49,9 +49,18 @@ wait "$pid"
 description = "Everything a commit to dot_config/nvim must pass: format, tests, types"
 run = ["mise run check:format", "mise run test", "mise run check:types"]
 
-[tasks."test:git-restack"]
-description = "git-restack tests (tests/git-restack.sh) against throwaway repos"
+[tasks."test:git"]
+description = "Tests of the git-* commands and their tab completion, against throwaway repos (tests/git-*.sh, in parallel)"
+depends = ["test:git:restack", "test:git:tidy", "test:git:completion"]
+
+[tasks."test:git:restack"]
 run = "tests/git-restack.sh"
+
+[tasks."test:git:tidy"]
+run = "tests/git-tidy.sh"
+
+[tasks."test:git:completion"]
+run = "tests/git-completion.sh"
 
 [tasks."nvim:update"]
 description = "Bump Neovim plugins and Mason pins to latest, check (re-record LSP contracts and e2e if a Mason pin moved), commit on this branch; no push"

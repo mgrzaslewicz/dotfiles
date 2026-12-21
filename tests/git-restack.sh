@@ -1,44 +1,12 @@
 #!/usr/bin/env bash
-# Tests for dot_local/bin/executable_git-restack, against throwaway repos. Run with `mise run test:git-restack`.
+# Tests for dot_local/bin/executable_git-restack, against throwaway repos. Run with `mise run test:git`.
 set -uo pipefail
 
-RESTACK="$(cd "$(dirname "$0")/.." && pwd)/dot_local/bin/executable_git-restack"
-TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
-export GIT_CONFIG_GLOBAL="$TMP/gitconfig" GIT_CONFIG_NOSYSTEM=1 GIT_EDITOR=true
-git config --global user.name test
-git config --global user.email test@example.com
-git config --global init.defaultBranch main
-git config --global advice.detachedHead false
+. "$(dirname "$0")/git-lib.sh"
 
-fail() { echo "  $*" >&2; exit 1; }
-# commit <file> [content]
-commit() { echo "${2:-$1}" >"$1"; git add "$1"; git commit -qm "$1"; }
-restack() { "$RESTACK" "$@" >"$TMP/out" 2>&1; }
+restack() { "$BIN/executable_git-restack" "$@" >"$TMP/out" 2>&1; }
 restack_ok() { restack "$@" || { cat "$TMP/out" >&2; fail "restack failed"; }; }
 restack_fails() { ! restack "$@" || { cat "$TMP/out" >&2; fail "restack should have failed"; }; }
-output_has() { grep -qF -- "$1" "$TMP/out" || { cat "$TMP/out" >&2; fail "output lacks: $1"; }; }
-output_lacks() { ! grep -qF -- "$1" "$TMP/out" || { cat "$TMP/out" >&2; fail "output has: $1"; }; }
-# commits <range> <subject...>: exactly these commits, oldest first
-commits() {
-  local range="$1" actual
-  shift
-  actual=$(git log --reverse --format=%s "$range" | paste -sd' ' -)
-  [ "$actual" = "$*" ] || fail "$range: expected '$*', got '$actual'"
-}
-on_branch() { [ "$(git branch --show-current)" = "$1" ] || fail "expected to be on $1, on '$(git branch --show-current)'"; }
-# Moves origin/main without touching the clone's main
-advance_trunk() { (cd ../other && git pull -q && commit "${1:-m2}" "${2:-}" && git push -q); }
-# stack <branch...>: each with one commit named after it, on top of the previous one
-stack() { local b; for b in "$@"; do git switch -qc "$b"; commit "$b"; done; }
-
-new_repo() {
-  git init -q --bare origin.git
-  git clone -q origin.git other 2>/dev/null
-  (cd other && commit m1 && git push -q)
-  git clone -q origin.git repo
-  cd repo || exit 1
-}
 
 test_chain_of_three() {
   stack a b c
@@ -270,9 +238,4 @@ test_local_master_without_remote() {
   output_has "is the trunk"
 }
 
-failed=0
-for t in $(compgen -A function test_); do
-  mkdir "$TMP/$t"
-  if (cd "$TMP/$t" && new_repo && "$t"); then echo "ok   $t"; else echo "FAIL $t"; failed=1; fi
-done
-exit $failed
+run_tests
