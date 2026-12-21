@@ -161,9 +161,6 @@
   # create a new branch from the current working tree, and switch to it
   cob = checkout -b
 
-  # checkout interactive - use fzf to select a branch to switch to
-  coi = "!git branch --all | grep -v HEAD | sed 's/^[[:space:]]*//' | sed 's#remotes/origin/##' | sort -u | fzf --height=40% --reverse --prompt='Switch to branch: ' | xargs -r git checkout"
-
   ### cherry-pick aliases ###
 
   # cherry-pick - apply the changes introduced by some existing commits; useful for moving small chunks of code between branches.
@@ -202,7 +199,7 @@
 
   # Fetch all remotes and use verbose output
   fav = fetch --all --verbose
-  
+
   # Fetch all remotes and delete stale references associated with the remotes
   fap = fetch --all --prune
 
@@ -471,6 +468,43 @@
 
   # status with short format and showing branch and tracking info.
   ssb = status --short --branch
+  
+  ### switch aliases ###
+
+  # switch
+  sw = switch
+
+  # switch --create
+  swc = switch --create
+
+  ### worktree aliases ###
+
+  # worktree - manage multiple working trees attached to the same repository.
+  wt = worktree
+
+  # worktree add - create a new working tree at a given path.
+  wta = worktree add
+
+  # worktree list - list all working trees.
+  wtl = worktree list
+
+  # worktree lock - lock a working tree to prevent it from being pruned.
+  wtlo = worktree lock
+
+  # worktree move - move a working tree to a new location.
+  wtm = worktree move
+
+  # worktree prune - prune working tree information in $GIT_DIR.
+  wtp = worktree prune
+
+  # worktree remove - remove a working tree.
+  wtr = worktree remove
+
+  # worktree repair - repair worktree administrative files.
+  wtrp = worktree repair
+
+  # worktree unlock - unlock a working tree to allow it to be pruned.
+  wtul = worktree unlock
 
   ### alias management aliases ###
 
@@ -1721,8 +1755,8 @@
     fi; \
   };f"
 
-  topic-end = topic-finish
-  
+  topic-finish = topic-end
+
   # Update the current topic branch by synchronizing changes.
   #
   # Example:
