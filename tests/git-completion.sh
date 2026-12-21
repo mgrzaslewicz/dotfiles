@@ -42,15 +42,16 @@ press_tab() {
 }
 
 test_zsh_lists_own_commands_with_descriptions() {
-  press_tab 'git ' 'tidy     -- delete branches already merged'
-  grep -q 'restack  -- rebase' ../out || fail "restack missing"
+  press_tab 'git ' 'delete branches already merged'
+  grep -q 'tidy  *-- delete' ../out || fail "tidy missing"
+  grep -q 'restack  *-- rebase' ../out || fail "restack missing"
   grep -q 'commit  *-- record changes' ../out || fail "git's own commands missing"
   ! grep -q reincarnate ../out || fail "aliases flood the list"
 }
 
 test_zsh_lists_aliases_once_a_letter_is_typed() {
   press_tab 'git re' 'reincarnate'
-  grep -q 'restack  -- rebase' ../out || fail "restack missing"
+  grep -q 'restack  *-- rebase' ../out || fail "restack missing"
 }
 
 test_zsh_completes_name_and_options() {

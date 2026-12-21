@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+#description run the tests of every branch as if it was rebased onto the current main/master
+# Keep it compatible with bash 3.2 (macOS): no associative arrays, no mapfile, no wait -n.
+set -euo pipefail
+PROGRAM=git-verify-all
+. "$(dirname "$0")/../lib/git-stack.sh"
+
+usage() {
+  cat <<'USAGE'
+Usage: git verify-all [-j <n>] [--no-cache] [--no-fetch] [<branch>...] [-- <command>...]
+
+Merges each branch with the trunk in memory, checks the result out in a temporary worktree and runs the command there,
+several branches at once. Finds branches that pass on their own, but not together with what is on the trunk by now.
+Without branches it takes all that are neither merged nor empty. Uncommitted changes are not included.
+
+The command can be configured per repository, as a line of shell:
+  git config verify-all.command 'mise run test'
+
+A pass is remembered for the content and command, and not repeated until one of them changes. Failures run again.
+Exits with 1 when a branch fails or conflicts with the trunk.
+
+  -j, --jobs  branches to test at the same time (default: a quarter of the CPUs, 1 to 4)
+  --no-cache  also run what has passed before
+  --no-fetch  do not fetch the trunk from origin first
+USAGE
+}
+
+report() { printf '%-9s  %s%s\n' "$1" "$2" "${3:+  $3}"; }
+
+# In a process of its own per branch, started by xargs below
+verify_one() {
+  local branch="$1" tree key passed log checkout started code=0
+  tree=$(git merge-tree --write-tree "$VERIFY_TRUNK" "refs/heads/$branch" 2>/dev/null) || {
+    touch "$VERIFY_WORK/failed"
+    report conflicts "$branch" "with the trunk"
+    return 0
+  }
+  key=$(printf '%s\n' "$tree" "$VERIFY_COMMAND" | git hash-object --stdin)
+  passed="$VERIFY_STATE/passed/$key"
+  if [ -z "$VERIFY_NO_CACHE" ] && [ -e "$passed" ]; then
+    report pass "$branch" "(cached)"
+    return 0
+  fi
+
+  log="$VERIFY_STATE/logs/${branch//\//-}.log"
+  checkout="$(mktemp -d "$VERIFY_WORK/XXXXXX")/$(basename "$(git rev-parse --show-toplevel 2>/dev/null || echo checkout)")"
+  # Hooks are for worktrees somebody works in
+  git -c core.hooksPath=/dev/null worktree add --quiet --detach "$checkout" \
+    "$(git commit-tree "$tree" -p "$VERIFY_TRUNK" -m "$branch on the trunk")"
+  started=$(date +%s)
+  (cd "$checkout" && unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE && exec bash -c "$VERIFY_COMMAND") >"$log" 2>&1 </dev/null || code=$?
+  if [ "$code" = 0 ]; then
+    touch "$passed"
+    report pass "$branch" "$(($(date +%s) - started))s"
+  else
+    touch "$VERIFY_WORK/failed"
+    report FAIL "$branch" "$(($(date +%s) - started))s, exit code $code, log: $log"
+  fi
+  git worktree remove --force "$checkout"
+}
+
+if [ "${1:-}" = --verify-one ]; then
+  verify_one "$2"
+  exit 0
+fi
+
+JOBS=""
+VERIFY_NO_CACHE=""
+FETCH=1
+ONLY=()
+VERIFY_COMMAND=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -j | --jobs) JOBS="${2:-}"; shift ;;
+    -j*) JOBS="${1#-j}" ;;
+    --no-cache) VERIFY_NO_CACHE=1 ;;
+    --no-fetch) FETCH="" ;;
+    -h | --help) usage; exit 0 ;;
+    --) shift; [ $# -eq 0 ] || VERIFY_COMMAND=$(printf '%q ' "$@"); break ;;
+    -*) usage >&2; exit 2 ;;
+    *) ONLY+=("$1") ;;
+  esac
+  shift
+done
+
+git rev-parse --git-dir >/dev/null || exit 2
+if [ -z "$JOBS" ]; then
+  JOBS=$(($(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4) / 4))
+  [ "$JOBS" -ge 1 ] || JOBS=1
+  [ "$JOBS" -le 4 ] || JOBS=4
+fi
+case "$JOBS" in *[!0-9]* | 0) echo "$PROGRAM: not a number of jobs: $JOBS" >&2; exit 2 ;; esac
+[ -n "$VERIFY_COMMAND" ] || VERIFY_COMMAND=$(git config --get verify-all.command || true)
+if [ -z "$VERIFY_COMMAND" ]; then
+  echo "$PROGRAM: no command to run. Give one after --, or set it: git config verify-all.command '<command>'" >&2
+  exit 2
+fi
+for branch in ${ONLY[@]+"${ONLY[@]}"}; do
+  tip "$branch" >/dev/null || { echo "$PROGRAM: no branch $branch" >&2; exit 2; }
+done
+find_trunk
+load_trunk
+
+BRANCHES=(${ONLY[@]+"${ONLY[@]}"})
+if [ ${#BRANCHES[@]} -eq 0 ]; then
+  while read -r branch; do
+    if is_empty "$branch" || is_merged "refs/heads/$branch"; then continue; fi
+    BRANCHES+=("$branch")
+  done < <(work_branches)
+fi
+if [ ${#BRANCHES[@]} -eq 0 ]; then
+  echo "Nothing to verify."
+  exit 0
+fi
+
+VERIFY_TRUNK="$TRUNK"
+VERIFY_STATE="$(cd "$(git rev-parse --git-common-dir)" && pwd)/verify-all"
+mkdir -p "$VERIFY_STATE/passed" "$VERIFY_STATE/logs"
+find "$VERIFY_STATE/passed" "$VERIFY_STATE/logs" -type f -mtime +30 -delete
+# Without symlinks, to be found in git's list of worktrees
+VERIFY_WORK="$(cd "$(mktemp -d)" && pwd -P)"
+export VERIFY_TRUNK VERIFY_STATE VERIFY_WORK VERIFY_COMMAND VERIFY_NO_CACHE
+
+workers=""
+clean_up() {
+  local worktree
+  trap '' INT TERM
+  # The whole process group: the commands and whatever they started
+  [ -z "$workers" ] || kill -TERM -- "-$workers" 2>/dev/null || true
+  [ -z "$workers" ] || wait "$workers" 2>/dev/null || true
+  while read -r worktree; do
+    git worktree remove --force "$worktree" 2>/dev/null || true
+  done < <(git worktree list --porcelain | sed -n 's/^worktree //p' | grep -F "$VERIFY_WORK/" || true)
+  rm -rf "$VERIFY_WORK"
+}
+trap clean_up EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+echo "Running on ${#BRANCHES[@]} branch(es) on top of $TRUNK_NAME, $JOBS at a time: $VERIFY_COMMAND"
+# In the background with its own process group, so that it can be stopped at once
+set -m
+printf '%s\0' "${BRANCHES[@]}" | xargs -0 -n 1 -P "$JOBS" "$0" --verify-one &
+set +m
+workers=$(jobs -p | tail -1)
+wait "$!" || die "could not run the command on every branch"
+workers=""
+[ ! -e "$VERIFY_WORK/failed" ]
