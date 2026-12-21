@@ -49,6 +49,10 @@ wait "$pid"
 description = "Everything a commit to dot_config/nvim must pass: format, tests, types"
 run = ["mise run check:format", "mise run test", "mise run check:types"]
 
+[tasks."test:git-restack"]
+description = "git-restack tests (tests/git-restack.sh) against throwaway repos"
+run = "tests/git-restack.sh"
+
 [tasks."nvim:update"]
 description = "Bump Neovim plugins and Mason pins to latest, check (re-record LSP contracts and e2e if a Mason pin moved), commit on this branch; no push"
 run = 'NVIM_PACKAGES_REPO="$MISE_PROJECT_ROOT" dot_local/bin/executable_nvim-packages update'

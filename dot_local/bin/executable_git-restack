@@ -1,0 +1,309 @@
+#!/usr/bin/env bash
+# Rebases a whole stack of branches, bottom first: with c -> b -> a -> main and c checked out,
+# a goes onto main, then b onto a, then c onto b. Runs as `git restack`; usage below.
+#
+# Git does not record a branch's parent, so it is inferred: the parent of X is the branch whose tip, current or
+# former (from its reflog), is the nearest one below X. Former tips are what keeps b attached to a after a was
+# amended or already rebased. This also makes a rerun after a conflict pick up where the last run stopped.
+#
+# Keep it compatible with bash 3.2 (macOS): no associative arrays, no mapfile.
+set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+Usage: git restack [-n|--dry-run] [--no-fetch]
+
+Rebases the current branch and every branch below it, each onto its parent, starting from the trunk
+(origin's main/master, or the local one when there is no remote). Never pushes.
+
+  -n, --dry-run  show the stack and what would be rebased, change nothing
+  --no-fetch     do not fetch the trunk from origin first
+
+On a conflict it stops in a normal rebase: resolve it, then follow the printed commands.
+
+Parents are inferred. When that fails or is wrong, set the parent (the trunk's name is fine too):
+  git config branch.<name>.restackParent <parent>
+
+A parent already merged into the trunk (also by squash) is skipped. Restack before deleting its local branch,
+otherwise its commits can no longer be told apart from yours.
+USAGE
+}
+
+die() {
+  echo "git-restack: $*" >&2
+  exit 1
+}
+
+tip() { git rev-parse --verify --quiet "refs/heads/$1^{commit}"; }
+is_ancestor() { git merge-base --is-ancestor "$1" "$2"; }
+
+# Tips the branch reached by its own work. Entries where it only landed on another branch's commit (creation,
+# fast-forward merge, reset, rebase of an empty branch) say nothing about which of the two is the parent.
+own_tips() {
+  local log
+  log=$(git log -g --format='%H %gs' "refs/heads/$1" -- 2>/dev/null) || log=""
+  if [ -z "$log" ]; then
+    tip "$1"
+    return
+  fi
+  BRANCH="$1" awk '
+    function ends_with(s, suffix) { return substr(s, length(s) - length(suffix) + 1) == suffix }
+    {
+      sha = $1
+      msg = substr($0, length(sha) + 2)
+      # Created from its own remote branch: those commits are its own
+      if (msg ~ /^branch: Created from / && !ends_with(msg, "/" ENVIRON["BRANCH"])) next
+      if (msg ~ /^branch: Reset to / || msg ~ /^Branch: renamed / || msg ~ /^reset: moving to /) next
+      if (msg ~ /^merge .*: Fast-forward$/) next
+      if (msg ~ /^rebase/ && ends_with(msg, " onto " sha)) next
+      print sha
+    }' <<<"$log"
+}
+
+owns() { own_tips "$1" | awk -v sha="$2" '$1 == sha { found = 1 } END { exit !found }'; }
+
+# nearest_point <commits, newest first> <branch>: "<position> <sha>" of the branch's nearest tip among the commits
+nearest_point() {
+  { tip "$2"; own_tips "$2"; echo --; echo "$1"; } | awk '
+    !listing && $1 == "--" { listing = 1; next }
+    !listing { tips[$1] = 1; next }
+    { position++ }
+    !found && ($1 in tips) { print position, $1; found = 1 }'
+}
+
+# find_parent <branch>: sets PARENT (empty for the trunk) and BASE, the commit the branch's own commits start after
+find_parent() {
+  local branch="$1" branch_tip commits configured candidate candidate_tip point position sha
+  local best="" best_own="" ties="" own
+  branch_tip=$(tip "$branch")
+  commits=$(git rev-list --topo-order "$TRUNK..$branch_tip")
+  PARENT=""
+  BASE=$(git merge-base "$TRUNK" "$branch_tip") || die "$branch and $TRUNK_NAME have no common history"
+
+  configured=$(git config --get "branch.$branch.restackParent" || true)
+  if [ -n "$configured" ]; then
+    [ "$configured" != "$TRUNK_BRANCH" ] || return 0
+    [ "$configured" != "$branch" ] || die "branch.$branch.restackParent points at the branch itself"
+    tip "$configured" >/dev/null || die "parent '$configured' of $branch does not exist, fix or remove it:
+  git config --unset branch.$branch.restackParent"
+    PARENT="$configured"
+    point=$(nearest_point "$commits" "$configured")
+    if [ -n "$point" ]; then
+      BASE="${point#* }"
+    else
+      BASE=$(git merge-base "$configured" "$branch_tip") || die "$branch and $configured have no common history"
+    fi
+    return 0
+  fi
+
+  [ -n "$commits" ] || return 0
+  while read -r candidate; do
+    [ "$candidate" != "$branch" ] && [ "$candidate" != "$TRUNK_BRANCH" ] || continue
+    candidate_tip=$(tip "$candidate")
+    if [ "$candidate_tip" = "$branch_tip" ]; then
+      # One of the two is still empty: the one that did not make the commit is on top
+      { owns "$candidate" "$branch_tip" && ! owns "$branch" "$branch_tip"; } || continue
+    elif is_ancestor "$branch_tip" "$candidate_tip"; then
+      continue # it sits above
+    fi
+    point=$(nearest_point "$commits" "$candidate")
+    [ -n "$point" ] || continue
+    position="${point%% *}"
+    sha="${point#* }"
+    [ -z "$best" ] || [ "$position" -le "$best" ] || continue
+    own=""
+    ! owns "$candidate" "$sha" || own=1
+    if [ -z "$best" ] || [ "$position" -lt "$best" ] || { [ -n "$own" ] && [ -z "$best_own" ]; }; then
+      best="$position"
+      best_own="$own"
+      ties=""
+      PARENT="$candidate"
+      BASE="$sha"
+    elif [ "$own" = "$best_own" ]; then
+      ties="$ties $candidate"
+    fi
+  done < <(git for-each-ref --format='%(refname:lstrip=2)' refs/heads/)
+
+  [ -z "$ties" ] || die "cannot tell the parent of $branch, it could be any of: $PARENT$ties
+Set it with: git config branch.$branch.restackParent <parent>"
+}
+
+# Merging the branch would not change the trunk: all of its changes are there, whatever the merge method was
+is_merged() {
+  local tree
+  tree=$(git merge-tree --write-tree "$TRUNK" "$1" 2>/dev/null) || return 1
+  [ "$tree" = "$(git rev-parse "$TRUNK^{tree}")" ]
+}
+
+rebase_in_progress() {
+  local git_dir
+  git_dir=$(git -C "$1" rev-parse --absolute-git-dir)
+  [ -d "$git_dir/rebase-merge" ] || [ -d "$git_dir/rebase-apply" ]
+}
+
+# Prints the worktree in which the branch is being rebased. Its HEAD is detached then, so git does not list the branch.
+rebasing_worktree() {
+  local line worktree git_dir
+  while read -r line; do
+    case "$line" in "worktree "*) worktree="${line#worktree }" ;; *) continue ;; esac
+    git_dir=$(git -C "$worktree" rev-parse --absolute-git-dir 2>/dev/null) || continue
+    if [ "$(cat "$git_dir/rebase-merge/head-name" "$git_dir/rebase-apply/head-name" 2>/dev/null)" = "refs/heads/$1" ]; then
+      echo "$worktree"
+      return
+    fi
+  done < <(git worktree list --porcelain)
+}
+
+require_clean() {
+  [ -z "$(git -C "$1" status --porcelain --untracked-files=no)" ] || die "uncommitted changes in $1, commit them first"
+}
+
+DRY_RUN=""
+FETCH=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -n | --dry-run) DRY_RUN=1 ;;
+    --no-fetch) FETCH="" ;;
+    -h | --help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
+HERE=$(git rev-parse --show-toplevel) || exit 1
+cd "$HERE"
+! rebase_in_progress "$HERE" || die "a rebase is in progress, finish it (git rebase --continue) or abort it first"
+CURRENT=$(git symbolic-ref --quiet HEAD) || die "not on a branch"
+CURRENT="${CURRENT#refs/heads/}"
+tip "$CURRENT" >/dev/null || die "$CURRENT has no commits yet"
+
+# Trunk: origin's default branch, else main or master, on origin if it is there
+TRUNK_NAME=""
+if git remote get-url origin >/dev/null 2>&1; then
+  origin_head=$(git symbolic-ref --quiet refs/remotes/origin/HEAD || true)
+  for ref in ${origin_head:+"$origin_head"} refs/remotes/origin/main refs/remotes/origin/master; do
+    if git rev-parse --verify --quiet "$ref" >/dev/null; then
+      TRUNK_BRANCH="${ref#refs/remotes/origin/}"
+      TRUNK_NAME="origin/$TRUNK_BRANCH"
+      TRUNK_REF="$ref"
+      break
+    fi
+  done
+fi
+if [ -z "$TRUNK_NAME" ]; then
+  FETCH=""
+  for TRUNK_BRANCH in main master; do
+    ! tip "$TRUNK_BRANCH" >/dev/null || { TRUNK_NAME="$TRUNK_BRANCH"; break; }
+  done
+  [ -n "$TRUNK_NAME" ] || die "no main or master branch found"
+  TRUNK_REF="refs/heads/$TRUNK_BRANCH"
+fi
+[ "$CURRENT" != "$TRUNK_BRANCH" ] || die "$CURRENT is the trunk, check out a branch of the stack"
+if [ -n "$FETCH" ]; then
+  git fetch --quiet origin "$TRUNK_BRANCH" || die "could not fetch $TRUNK_NAME (--no-fetch uses the last fetched one)"
+fi
+TRUNK=$(git rev-parse --verify "$TRUNK_REF^{commit}")
+
+if ! is_ancestor "$CURRENT" "$TRUNK" && is_merged "refs/heads/$CURRENT"; then
+  echo "$CURRENT is already merged into $TRUNK_NAME, nothing to restack."
+  exit 0
+fi
+
+# The stack, bottom first. Parallel arrays; an empty parent is the trunk.
+STACK=()
+PARENTS=()
+BASES=()
+branch="$CURRENT"
+seen=$'\n'
+while [ -n "$branch" ]; do
+  case "$seen" in *$'\n'"$branch"$'\n'*) die "the parents form a cycle at $branch, check: git config --get-regexp 'restackparent'" ;; esac
+  seen="$seen$branch"$'\n'
+  find_parent "$branch"
+  if [ -n "$PARENT" ] && is_merged "refs/heads/$PARENT"; then
+    echo "$PARENT is already merged into $TRUNK_NAME, skipping it."
+    PARENT=""
+  fi
+  STACK=("$branch" ${STACK[@]+"${STACK[@]}"})
+  PARENTS=("$PARENT" ${PARENTS[@]+"${PARENTS[@]}"})
+  BASES=("$BASE" ${BASES[@]+"${BASES[@]}"})
+  branch="$PARENT"
+done
+
+# Plan and check everything before the first change
+MOVES=()
+WORKTREES=()
+moving=""
+left_behind=""
+echo "Stack on $TRUNK_NAME:"
+for i in "${!STACK[@]}"; do
+  branch="${STACK[$i]}"
+  parent="${PARENTS[$i]}"
+  if [ -n "$parent" ]; then onto=$(tip "$parent"); else onto="$TRUNK"; fi
+  is_ancestor "$onto" "refs/heads/$branch" || moving=1
+  MOVES[$i]="$moving"
+  WORKTREES[$i]=$(git for-each-ref --format='%(worktreepath)' "refs/heads/$branch")
+  if [ -z "$moving" ]; then
+    echo "  $branch: up to date with ${parent:-$TRUNK_NAME}"
+    continue
+  fi
+  echo "  $branch: rebase onto ${parent:-$TRUNK_NAME}"
+
+  worktree=$(rebasing_worktree "$branch")
+  [ -z "$worktree" ] || die "$branch is being rebased in $worktree, finish that first"
+  worktree="${WORKTREES[$i]}"
+  if [ -n "$worktree" ]; then
+    [ -d "$worktree" ] || die "$branch is checked out in $worktree, which is missing here (git worktree prune removes stale ones)"
+    require_clean "$worktree"
+  fi
+  left_behind="$left_behind$(git for-each-ref --format='%(refname:lstrip=2)' --contains "refs/heads/$branch" refs/heads/)"$'\n'
+done
+[ -z "$DRY_RUN" ] || exit 0
+[ -z "$moving" ] || require_clean "$HERE"
+
+for i in "${!STACK[@]}"; do
+  [ -n "${MOVES[$i]}" ] || continue
+  branch="${STACK[$i]}"
+  parent="${PARENTS[$i]}"
+  worktree="${WORKTREES[$i]:-$HERE}"
+  if [ -n "$parent" ]; then onto=$(tip "$parent"); else onto="$TRUNK"; fi
+  echo
+  echo "Rebasing $branch onto ${parent:-$TRUNK_NAME}"
+  # rebase.updateRefs would also move branches outside of the stack
+  if ! git -C "$worktree" rebase --no-update-refs --no-autostash --onto "$onto" "${BASES[$i]}" "$branch"; then
+    if ! rebase_in_progress "$worktree"; then
+      git switch --quiet "$CURRENT" || true
+      die "could not rebase $branch"
+    fi
+    {
+      echo
+      echo "git-restack: stopped at $branch. Resolve the conflicts, git add them, then:"
+      if [ "$worktree" != "$HERE" ]; then
+        # Rebasing a lower branch here may have left it checked out
+        git switch --quiet "$CURRENT"
+        echo "  git -C '$worktree' rebase --continue"
+      else
+        echo "  git rebase --continue"
+        [ "$branch" = "$CURRENT" ] || echo "  git switch $CURRENT"
+      fi
+      echo "  git restack"
+    } >&2
+    exit 1
+  fi
+done
+# Branches without a worktree were rebased here, which checks them out
+[ "$(git symbolic-ref --quiet HEAD)" = "refs/heads/$CURRENT" ] || git switch --quiet "$CURRENT"
+
+echo
+echo "Done."
+left_behind=$(printf '%s' "$left_behind" | sort -u | grep -vxF -f <(printf '%s\n' "${STACK[@]}") || true)
+if [ -n "$left_behind" ]; then
+  echo "Not restacked, still on the old commits:" $left_behind
+fi
+push=()
+for branch in "${STACK[@]}"; do
+  remote_tip=$(git rev-parse --verify --quiet "refs/remotes/origin/$branch" || true)
+  [ -z "$remote_tip" ] || [ "$remote_tip" = "$(tip "$branch")" ] || push+=("$branch")
+done
+if [ ${#push[@]} -gt 0 ]; then
+  echo "To push: git push --force-with-lease origin ${push[*]}"
+fi
