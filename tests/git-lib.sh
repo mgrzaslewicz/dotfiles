@@ -26,6 +26,13 @@ advance_trunk() { (cd ../other && git pull -q && commit "${1:-m2}" "${2:-}" && g
 # stack <branch...>: each with one commit named after it, on top of the previous one
 stack() { local b; for b in "$@"; do git switch -qc "$b"; commit "$b"; done; }
 
+# Puts a fake gh first in PATH, for tests that need GitHub: tests/git-fake-gh, with its state in ../gh of each test
+use_fake_gh() {
+  mkdir -p "$TMP/bin"
+  cp "$(dirname "$BIN")/../tests/git-fake-gh" "$TMP/bin/gh"
+  PATH="$TMP/bin:$PATH"
+}
+
 new_repo() {
   git init -q --bare origin.git
   git clone -q origin.git other 2>/dev/null

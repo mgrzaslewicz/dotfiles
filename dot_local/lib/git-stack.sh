@@ -250,3 +250,10 @@ load_stack() {
     branch="$PARENT"
   done
 }
+
+# jq function for gh's --jq: the verdict on a statusCheckRollup, one of failing, running, passed, none
+CHECKS_JQ='def checks:
+  if length == 0 then "none"
+  elif any(.[]; (.conclusion // .state // "") | IN("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE")) then "failing"
+  elif any(.[]; (.status // "COMPLETED") != "COMPLETED" or ((.state // "") | IN("PENDING", "EXPECTED"))) then "running"
+  else "passed" end;'

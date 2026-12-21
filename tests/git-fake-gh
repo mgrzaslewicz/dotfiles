@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Stand-in for the GitHub CLI in the git-* command tests. The pull requests are in $GH_STATE/prs.json, in the format
+# of `gh pr list --json`; every call that changes something is logged to $GH_STATE/calls.
+set -euo pipefail
+prs="$GH_STATE/prs.json"
+[ ! -e "$GH_STATE/offline" ] || { echo "gh: offline" >&2; exit 1; }
+[ -e "$prs" ] || echo '[]' >"$prs"
+
+args=("$@")
+option() { # <long name>: its value
+  local i
+  for ((i = 0; i < ${#args[@]}; i++)); do
+    [ "${args[$i]}" != "$1" ] || { echo "${args[$((i + 1))]}"; return; }
+  done
+}
+filter=$(option --jq)
+
+case "$1 $2" in
+  "pr list")
+    head=$(option --head)
+    jq --arg head "$head" '[.[] | select((.state // "OPEN") == "OPEN" and ($head == "" or .headRefName == $head))]' "$prs" |
+      jq -r "${filter:-.}"
+    ;;
+  *) echo "fake gh: unexpected: $*" >&2; exit 1 ;;
+esac
