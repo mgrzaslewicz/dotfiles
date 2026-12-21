@@ -65,6 +65,9 @@ run = "tests/git-completion.sh"
 [tasks."test:git:fleet"]
 run = "tests/git-fleet.sh"
 
+[tasks."test:git:clash"]
+run = "tests/git-clash.sh"
+
 [tasks."nvim:update"]
 description = "Bump Neovim plugins and Mason pins to latest, check (re-record LSP contracts and e2e if a Mason pin moved), commit on this branch; no push"
 run = 'NVIM_PACKAGES_REPO="$MISE_PROJECT_ROOT" dot_local/bin/executable_nvim-packages update'
