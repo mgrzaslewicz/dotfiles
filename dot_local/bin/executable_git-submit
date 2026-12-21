@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+#description push the stack and open or update its pull requests, each into its parent
+# Keep it compatible with bash 3.2 (macOS): no associative arrays, no mapfile.
+set -euo pipefail
+PROGRAM=git-submit
+. "$(dirname "$0")/../lib/git-stack.sh"
+export GH_PROMPT_DISABLED=1
+
+usage() {
+  cat <<'USAGE'
+Usage: git submit [-n|--dry-run] [--draft] [--no-fetch]
+
+Pushes the current branch and every branch below it, and opens a pull request for each one that has none. A pull
+request goes into the branch's parent, so it shows only the changes of that branch; one that points elsewhere, for
+example because the parent was merged, is retargeted. The stack has to be restacked first (git restack).
+
+Pushes with --force-with-lease, all branches or none: commits somebody else pushed are not overwritten.
+The title and description of a new pull request come from its commits; existing ones are not changed.
+
+  -n, --dry-run  show what would be done, change nothing
+  --draft        open new pull requests as drafts
+  --no-fetch     do not fetch the trunk from origin first
+USAGE
+}
+
+DRY_RUN=""
+DRAFT=()
+FETCH=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -n | --dry-run) DRY_RUN=1 ;;
+    --draft) DRAFT=(--draft) ;;
+    --no-fetch) FETCH="" ;;
+    -h | --help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
+git remote get-url origin >/dev/null 2>&1 || die "there is no remote called origin"
+enter_stack
+if ! is_empty "$CURRENT" && is_merged "refs/heads/$CURRENT"; then
+  die "$CURRENT is already merged into $TRUNK_NAME"
+fi
+load_stack
+
+# Check everything and look up the pull requests before the first change
+NUMBERS=()
+TARGETS=()
+URLS=()
+for i in "${!STACK[@]}"; do
+  branch="${STACK[$i]}"
+  parent="${PARENTS[$i]}"
+  if [ -n "$parent" ]; then
+    is_ancestor "refs/heads/$parent" "refs/heads/$branch" || die "$branch is not on top of $parent any more, run: git restack"
+  fi
+  [ "${BASES[$i]}" != "$(tip "$branch")" ] || die "$branch has no commits of its own, there is nothing to review"
+  # A merged parent's commits would show up in the pull request
+  [ -n "$parent" ] || [ "${BASES[$i]}" = "$(git merge-base "$TRUNK" "refs/heads/$branch")" ] ||
+    die "$branch still has the commits of its merged parent, run: git restack"
+  found=$(gh pr list --head "$branch" --state open --json number,baseRefName,url,isCrossRepository \
+    --jq '[.[] | select(.isCrossRepository != true)][0] | select(. != null) | "\(.number) \(.baseRefName) \(.url)"') ||
+    die "could not get the pull requests"
+  number="" target="" url=""
+  read -r number target url <<<"$found" || true
+  NUMBERS[$i]="$number"
+  TARGETS[$i]="$target"
+  URLS[$i]="$url"
+
+  into="${parent:-$TRUNK_BRANCH}"
+  if [ -z "$number" ]; then echo "$branch: push, open a pull request into $into"
+  elif [ "$target" != "$into" ]; then echo "$branch: push, retarget #$number from $target to $into"
+  else echo "$branch: push, #$number into $into"; fi
+done
+[ -z "$DRY_RUN" ] || exit 0
+
+echo
+git push --quiet --atomic --force-with-lease --set-upstream origin "${STACK[@]}" ||
+  die "nothing was pushed. If somebody else pushed commits, get them first: git pull --rebase"
+
+for i in "${!STACK[@]}"; do
+  branch="${STACK[$i]}"
+  into="${PARENTS[$i]:-$TRUNK_BRANCH}"
+  number="${NUMBERS[$i]}"
+  if [ -z "$number" ]; then
+    range="${BASES[$i]}..refs/heads/$branch"
+    first=$(git rev-list --reverse --topo-order "$range" | sed -n 1p)
+    body=$(git log -1 --format=%b "$first")
+    if [ "$(git rev-list --count "$range")" -gt 1 ]; then
+      body="${body:+$body$'\n\n'}$(git log --reverse --topo-order --format='- %s' "$range")"
+    fi
+    URLS[$i]=$(gh pr create --head "$branch" --base "$into" --title "$(git log -1 --format=%s "$first")" --body "$body" \
+      ${DRAFT[@]+"${DRAFT[@]}"}) || die "pushed, but could not open a pull request for $branch. Run git submit again to go on."
+  elif [ "${TARGETS[$i]}" != "$into" ]; then
+    gh pr edit "$number" --base "$into" >/dev/null || die "pushed, but could not retarget #$number to $into"
+  fi
+  echo "$branch: ${URLS[$i]}"
+done

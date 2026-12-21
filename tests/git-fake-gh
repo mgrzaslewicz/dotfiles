@@ -14,12 +14,31 @@ option() { # <long name>: its value
   done
 }
 filter=$(option --jq)
+update() { jq "$@" "$prs" >"$prs.new" && mv "$prs.new" "$prs"; }
+log_call() { echo "$*" >>"$GH_STATE/calls"; }
 
 case "$1 $2" in
   "pr list")
     head=$(option --head)
     jq --arg head "$head" '[.[] | select((.state // "OPEN") == "OPEN" and ($head == "" or .headRefName == $head))]' "$prs" |
       jq -r "${filter:-.}"
+    ;;
+  "pr create")
+    head=$(option --head)
+    base=$(option --base)
+    git ls-remote --exit-code origin "refs/heads/$head" >/dev/null || { echo "head $head not pushed" >&2; exit 1; }
+    git ls-remote --exit-code origin "refs/heads/$base" >/dev/null || { echo "base $base not pushed" >&2; exit 1; }
+    draft=false
+    case " $* " in *" --draft "*) draft=true ;; esac
+    update --arg head "$head" --arg base "$base" --arg title "$(option --title)" --arg body "$(option --body)" --argjson draft "$draft" \
+      '. + [{number: (length + 1), headRefName: $head, baseRefName: $base, title: $title, body: $body, isDraft: $draft,
+             state: "OPEN", reviewDecision: "", statusCheckRollup: [], url: "https://example.com/pull/\(length + 1)"}]'
+    log_call "create $head -> $base"
+    jq -r '.[-1].url' "$prs"
+    ;;
+  "pr edit")
+    update --argjson number "$3" --arg base "$(option --base)" 'map(if .number == $number then .baseRefName = $base else . end)'
+    log_call "edit $3 -> $(option --base)"
     ;;
   *) echo "fake gh: unexpected: $*" >&2; exit 1 ;;
 esac
