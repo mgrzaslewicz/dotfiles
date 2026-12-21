@@ -164,7 +164,7 @@ find_parent() {
     if [ -n "$point" ]; then
       BASE="${point#* }"
     else
-      BASE=$(git merge-base "$configured" "$branch_tip") || die "$branch and $configured have no common history"
+      BASE=$(git merge-base "refs/heads/$configured" "$branch_tip") || die "$branch and $configured have no common history"
     fi
     return 0
   fi

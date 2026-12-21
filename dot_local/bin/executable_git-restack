@@ -45,7 +45,7 @@ while [ $# -gt 0 ]; do
 done
 
 enter_stack
-if ! is_ancestor "$CURRENT" "$TRUNK" && is_merged "refs/heads/$CURRENT"; then
+if ! is_ancestor "refs/heads/$CURRENT" "$TRUNK" && is_merged "refs/heads/$CURRENT"; then
   echo "$CURRENT is already merged into $TRUNK_NAME, nothing to restack."
   exit 0
 fi

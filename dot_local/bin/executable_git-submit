@@ -75,7 +75,7 @@ done
 [ -z "$DRY_RUN" ] || exit 0
 
 echo
-git push --quiet --atomic --force-with-lease --set-upstream origin "${STACK[@]}" ||
+git push --quiet --atomic --force-with-lease --set-upstream origin "${STACK[@]/#/refs/heads/}" ||
   die "nothing was pushed. If somebody else pushed commits, get them first: git pull --rebase"
 
 for i in "${!STACK[@]}"; do

@@ -98,4 +98,11 @@ test_github_unreachable_changes_nothing() {
   [ -z "$(git ls-remote origin refs/heads/a)" ] || fail "pushed"
 }
 
+test_tag_named_like_a_branch() {
+  stack a
+  git tag a main
+  submit_ok
+  [ "$(git ls-remote origin refs/heads/a | cut -f1)" = "$(git rev-parse refs/heads/a)" ] || fail "a is not pushed"
+}
+
 run_tests

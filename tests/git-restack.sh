@@ -238,4 +238,14 @@ test_local_master_without_remote() {
   output_has "is the trunk"
 }
 
+test_tags_named_like_branches() {
+  stack a b
+  git tag a main; git tag b main
+  git config branch.b.restackParent a
+  advance_trunk
+  restack_ok
+  commits origin/main..refs/heads/a a
+  commits refs/heads/a..refs/heads/b b
+}
+
 run_tests
